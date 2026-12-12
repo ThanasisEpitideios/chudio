@@ -3,9 +3,9 @@
 # (HTML/CSS/JS changes without a rebuild; just reopen the app).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$ROOT/build/ChucKStudio_artefacts/Release/ChucK Studio.app"
+APP="$ROOT/build/Chudio_artefacts/Release/Chudio.app"
 [ -d "$APP" ] || "$ROOT/scripts/build.sh"
 if [ "${1:-}" = "--dev" ]; then
-  CHUCK_STUDIO_WEB="$ROOT/web" CHUCK_STUDIO_DEBUG=1 exec "$APP/Contents/MacOS/ChucK Studio"
+  CHUDIO_WEB="$ROOT/web" CHUDIO_DEBUG=1 exec "$APP/Contents/MacOS/Chudio"
 fi
 open "$APP"

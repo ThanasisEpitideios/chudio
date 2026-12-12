@@ -6,7 +6,7 @@
 
 namespace
 {
-    const char* kOldProc = "ckstudio.oldproc";
+    const char* kOldProc = "chudio.oldproc";
     void (*g_onHide) (void*) = nullptr;
     void* g_context = nullptr;
     bool g_reallyClose = false;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(chuck_studio VERSION 0.1.0 LANGUAGES C CXX)
+project(chudio VERSION 0.1.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJC OBJCXX)
 endif()
@@ -54,46 +54,54 @@ endif()
 # ---------------------------------------------------------------------------
 # The engine (ChucK only, no JUCE): used by the app and the tests
 # ---------------------------------------------------------------------------
-add_library(studio_engine STATIC src/ChuckEngine.cpp)
-target_include_directories(studio_engine PUBLIC src)
-target_link_libraries(studio_engine PUBLIC chuck_core)
+add_library(chudio_engine STATIC src/ChuckEngine.cpp)
+target_include_directories(chudio_engine PUBLIC src)
+target_link_libraries(chudio_engine PUBLIC chuck_core)
 
 # Tests without an audio device (runs the VM by hand)
 add_executable(engine_test tests/engine_test.cpp)
-target_link_libraries(engine_test PRIVATE studio_engine)
+target_link_libraries(engine_test PRIVATE chudio_engine)
 
 # ---------------------------------------------------------------------------
 # The app
 # ---------------------------------------------------------------------------
-option(BUILD_APP "Build the ChucK Studio app (needs JUCE)" ON)
+option(BUILD_APP "Build the Chudio app (needs JUCE)" ON)
 if(NOT BUILD_APP)
   return()
 endif()
 add_subdirectory(deps/JUCE EXCLUDE_FROM_ALL)
 
-juce_add_gui_app(ChucKStudio
-  PRODUCT_NAME "ChucK Studio"
-  COMPANY_NAME "chuck_studio"
-  BUNDLE_ID "org.chuckstudio.app"
-  # the ChucK Studio icon; JUCE makes .icns / .ico from it
+juce_add_gui_app(Chudio
+  PRODUCT_NAME "Chudio"
+  COMPANY_NAME "Chudio"
+  BUNDLE_ID "io.github.thanasisepitideios.chudio"
+  # the Chudio icon; JUCE makes .icns / .ico from it
   ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/logo.png"
   ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/logo-small.png"
   MICROPHONE_PERMISSION_ENABLED TRUE
-  MICROPHONE_PERMISSION_TEXT "ChucK Studio uses the audio input (adc).")
-target_sources(ChucKStudio PRIVATE src/Main.cpp src/MainComponent.cpp)
+  MICROPHONE_PERMISSION_TEXT "Chudio uses the audio input (adc).")
+target_sources(Chudio PRIVATE src/Main.cpp src/MainComponent.cpp)
+# The app must not export JUCE's symbols: plugins built with JUCE (loaded by chugins such as
+# PluginHost) would otherwise bind to our copy of JUCE instead of their own, and crash.
+set_target_properties(Chudio PROPERTIES
+  C_VISIBILITY_PRESET hidden
+  CXX_VISIBILITY_PRESET hidden
+  OBJC_VISIBILITY_PRESET hidden
+  OBJCXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON)
 if(APPLE)
-  target_sources(ChucKStudio PRIVATE src/MacMenu.mm)
+  target_sources(Chudio PRIVATE src/MacMenu.mm)
 elseif(WIN32)
-  target_sources(ChucKStudio PRIVATE src/WinHelpers.cpp)
+  target_sources(Chudio PRIVATE src/WinHelpers.cpp)
 endif()
-target_compile_definitions(ChucKStudio PRIVATE
+target_compile_definitions(Chudio PRIVATE
   JUCE_WEB_BROWSER=1
   JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
   JUCE_USE_CURL=0
-  JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:ChucKStudio,JUCE_PRODUCT_NAME>"
-  JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:ChucKStudio,JUCE_VERSION>")
-target_link_libraries(ChucKStudio PRIVATE
-  studio_engine
+  JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:Chudio,JUCE_PRODUCT_NAME>"
+  JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Chudio,JUCE_VERSION>")
+target_link_libraries(Chudio PRIVATE
+  chudio_engine
   juce::juce_gui_extra
   juce::juce_audio_utils
   juce::juce_recommended_config_flags
@@ -101,14 +109,14 @@ target_link_libraries(ChucKStudio PRIVATE
 
 # The web files (HTML/JS/Monaco) go next to the executable
 if(APPLE)
-  set(STUDIO_WEB_DEST "$<TARGET_BUNDLE_CONTENT_DIR:ChucKStudio>/Resources/web")
+  set(CHUDIO_WEB_DEST "$<TARGET_BUNDLE_CONTENT_DIR:Chudio>/Resources/web")
 else()
-  set(STUDIO_WEB_DEST "$<TARGET_FILE_DIR:ChucKStudio>/web")
+  set(CHUDIO_WEB_DEST "$<TARGET_FILE_DIR:Chudio>/web")
 endif()
 # (a target that runs on every build, so changes only in web/ or examples/ reach the app)
-add_custom_target(studio_web ALL
-  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/web" "${STUDIO_WEB_DEST}"
-  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/examples" "${STUDIO_WEB_DEST}/../examples"
+add_custom_target(chudio_web ALL
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/web" "${CHUDIO_WEB_DEST}"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/examples" "${CHUDIO_WEB_DEST}/../examples"
   COMMENT "Copy web/ and examples/ into the app"
   VERBATIM)
-add_dependencies(studio_web ChucKStudio)
+add_dependencies(chudio_web Chudio)

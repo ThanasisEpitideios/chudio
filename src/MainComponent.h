@@ -18,6 +18,7 @@ class MainComponent : public juce::Component,
                       public juce::MenuBarModel,
                       public juce::ApplicationCommandTarget,
                       private juce::AudioIODeviceCallback,
+                      private juce::ChangeListener,
                       private juce::Timer
 {
 public:
@@ -54,6 +55,8 @@ private:
     void openPath (const juce::File& f);
     void saveFile (const juce::var& p);
     void showAudioSettings();
+    bool handleMacShortcut (int keyCode, int mods);   // ⌘ keys by physical key (see MacMenu.h)
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;   // the audio device changed: remember it
     void togglePanelWindow (const juce::String& key, const juce::String& name);
     void sendPanelState();
     void setVmRunning (bool on);
@@ -86,7 +89,7 @@ private:
     juce::String language { "en" };  // en | el
     juce::ApplicationCommandManager commandManager;
     std::unique_ptr<juce::PropertiesFile> settings;
-    bool vmWanted = true;            // the user wants the VM running
+    bool vmWanted = false;           // the user wants the VM running (off at launch: the VM button starts it)
     std::unique_ptr<juce::FileChooser> chooser;
 
     int ticks = 0;

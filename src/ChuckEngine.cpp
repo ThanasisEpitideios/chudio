@@ -13,6 +13,13 @@
 
 #include "chuck_globals.h"
 
+#ifdef _WIN32
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
+#else
+ #include <dlfcn.h>
+#endif
+
 namespace
 {
 // ChucK's callbacks are plain function pointers without user data
@@ -29,13 +36,29 @@ void globalsListCb (const std::vector<Chuck_Globals_TypeValue>& list, void* data
     if (! self) return;
     std::vector<ChuckEngine::GlobalVar> out;
     for (auto& g : list)
-        if (g.type == "int" || g.type == "float" || g.type == "Event")
+        if (g.type == "int" || g.type == "float" || g.type == "Event" || g.type == "@array")
             out.push_back ({ g.type, g.name, 0.0 });
     self->onGlobalsList (std::move (out));
 }
 
 void floatCb (const char* name, t_CKFLOAT v) { if (g_engine) g_engine->onGlobalValue (name, (double) v); }
 void intCb (const char* name, t_CKINT v)     { if (g_engine) g_engine->onGlobalValue (name, (double) v); }
+
+// arrays: called only if the array exists in the VM (a script has declared it)
+// ChucK lists every array as "@array": we ask for both kinds and only the right one answers
+void floatArrayCb (const char* name, t_CKFLOAT v[], t_CKUINT n)
+{
+    if (! g_engine) return;
+    std::vector<double> d (v, v + std::min<size_t> (n, ChuckEngine::kMaxArray));
+    g_engine->onGlobalArray (name, "float[]", d.data(), (size_t) n);
+}
+void intArrayCb (const char* name, t_CKINT v[], t_CKUINT n)
+{
+    if (! g_engine) return;
+    std::vector<double> d (std::min<size_t> (n, ChuckEngine::kMaxArray));
+    for (size_t i = 0; i < d.size(); ++i) d[i] = (double) v[i];
+    g_engine->onGlobalArray (name, "int[]", d.data(), (size_t) n);
+}
 
 std::list<std::string> paths (const char* s)
 {
@@ -89,6 +112,7 @@ bool ChuckEngine::init (int sampleRate, int inChannels, int outChannels, const s
     {
         std::lock_guard<std::mutex> lock (m_lifeMutex);
         m_chuck = std::move (ck);
+        m_chuglHook = nullptr;
     }
     return true;
 }
@@ -432,6 +456,13 @@ void ChuckEngine::requestGlobals()
     {
         if (g.type == "float")    gm->getGlobalFloat (g.name.c_str(), floatCb);
         else if (g.type == "int") gm->getGlobalInt (g.name.c_str(), intCb);
+        else if (g.type == "float[]") gm->getGlobalFloatArray (g.name.c_str(), floatArrayCb);
+        else if (g.type == "int[]")   gm->getGlobalIntArray (g.name.c_str(), intArrayCb);
+        else if (g.type == "@array")
+        {
+            gm->getGlobalIntArray (g.name.c_str(), intArrayCb);
+            gm->getGlobalFloatArray (g.name.c_str(), floatArrayCb);
+        }
     }
 }
 
@@ -441,10 +472,11 @@ void ChuckEngine::onGlobalsList (std::vector<GlobalVar> list)
     bool changed = list.size() != m_globals.size();
     for (auto& g : list)
     {
-        auto it = std::find_if (m_globals.begin(), m_globals.end(),
-                                [&] (const GlobalVar& o) { return o.name == g.name && o.type == g.type; });
+        // an "@array" from the list is the same as an int[] / float[] whose kind we already know
+        auto it = std::find_if (m_globals.begin(), m_globals.end(), [&] (const GlobalVar& o)
+                                { return o.name == g.name && (o.type == g.type || (g.type == "@array" && o.isArray())); });
         if (it == m_globals.end()) changed = true;
-        else { g.value = it->value; g.hasValue = it->hasValue; }   // keep the last known value
+        else { g = *it; }   // keep the last known value (and the array's kind)
     }
     if (changed)
     {
@@ -459,7 +491,20 @@ void ChuckEngine::onGlobalValue (const char* name, double v)
 {
     std::lock_guard<std::mutex> lock (m_globalsMutex);
     for (auto& g : m_globals)
-        if (g.name == name && g.type != "Event") { g.value = v; g.hasValue = true; }
+        if (g.name == name && (g.type == "int" || g.type == "float")) { g.value = v; g.hasValue = true; }
+}
+
+void ChuckEngine::onGlobalArray (const char* name, const char* type, const double* v, size_t n)
+{
+    std::lock_guard<std::mutex> lock (m_globalsMutex);
+    for (auto& g : m_globals)
+        if (g.name == name && (g.type == "@array" || g.type == type))
+        {
+            if (g.type != type) { g.type = type; m_globalsVersion++; }
+            g.values.assign (v, v + std::min (n, kMaxArray));
+            g.value = (double) n;   // the real size
+            g.hasValue = true;
+        }
 }
 
 std::vector<ChuckEngine::GlobalVar> ChuckEngine::globals()
@@ -481,6 +526,54 @@ void ChuckEngine::setGlobal (const std::string& name, double value)
     else if (type == "int") m_chuck->globals()->setGlobalInt (name.c_str(), (t_CKINT) std::llround (value));
 }
 
+void ChuckEngine::setGlobalElement (const std::string& name, int index, double value)
+{
+    if (! m_chuck || index < 0) return;
+    std::string type;
+    {
+        std::lock_guard<std::mutex> lock (m_globalsMutex);
+        for (auto& g : m_globals)
+            if (g.name == name && g.isArray())
+            {
+                type = g.type;
+                if (type == "int[]") value = std::round (value);
+                if ((size_t) index < g.values.size()) g.values[(size_t) index] = value;
+            }
+    }
+    if (type == "float[]")    m_chuck->globals()->setGlobalFloatArrayValue (name.c_str(), (t_CKUINT) index, value);
+    else if (type == "int[]") m_chuck->globals()->setGlobalIntArrayValue (name.c_str(), (t_CKUINT) index, (t_CKINT) std::llround (value));
+}
+
+void ChuckEngine::setGlobalArray (const std::string& name, std::vector<double> values)
+{
+    if (! m_chuck || values.empty()) return;
+    if (values.size() > kMaxArray) values.resize (kMaxArray);
+    std::string type;
+    {
+        std::lock_guard<std::mutex> lock (m_globalsMutex);
+        for (auto& g : m_globals)
+            if (g.name == name && g.isArray())
+            {
+                type = g.type;
+                if (type == "int[]") for (auto& v : values) v = std::round (v);
+                g.values = values;
+                g.value = (double) values.size();
+            }
+    }
+    // ChucK resizes the same array object, so the running code sees the new size()
+    if (type == "float[]")
+    {
+        std::vector<t_CKFLOAT> v (values.begin(), values.end());
+        m_chuck->globals()->setGlobalFloatArray (name.c_str(), v.data(), (t_CKUINT) v.size());
+    }
+    else if (type == "int[]")
+    {
+        std::vector<t_CKINT> v;
+        for (double x : values) v.push_back ((t_CKINT) std::llround (x));
+        m_chuck->globals()->setGlobalIntArray (name.c_str(), v.data(), (t_CKUINT) v.size());
+    }
+}
+
 void ChuckEngine::triggerEvent (const std::string& name)
 {
     if (m_chuck) m_chuck->globals()->broadcastGlobalEvent (name.c_str());
@@ -489,15 +582,46 @@ void ChuckEngine::triggerEvent (const std::string& name)
 //==============================================================================
 // ChuGL (main thread hook)
 //==============================================================================
+// Is this function inside ChuGL.chug? Other chugins (e.g. PluginHost) also register a
+// main thread hook, and ChucK keeps only one: the last one registered.
+static bool functionInChugl (const void* fn)
+{
+    std::string path;
+   #ifdef _WIN32
+    HMODULE module = nullptr;
+    char buf[MAX_PATH] = {};
+    if (GetModuleHandleExA (GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCSTR) fn, &module)
+        && GetModuleFileNameA (module, buf, MAX_PATH) > 0)
+        path = buf;
+   #else
+    Dl_info info {};
+    if (dladdr (fn, &info) != 0 && info.dli_fname != nullptr) path = info.dli_fname;
+   #endif
+    std::transform (path.begin(), path.end(), path.begin(), [] (unsigned char c) { return (char) std::tolower (c); });
+    return path.find ("chugl") != std::string::npos;
+}
+
+// ChuGL's hook: the current one if it belongs to ChuGL, otherwise the last ChuGL hook seen
+// (a chugin loaded later may have replaced it in ChucK)
+Chuck_DL_MainThreadHook* ChuckEngine::chuglHook()
+{
+    if (m_chuck == nullptr) return nullptr;
+    Chuck_DL_MainThreadHook* hook = m_chuck->getMainThreadHook();
+    if (hook != nullptr && hook != m_chuglHook && functionInChugl ((const void*) hook->m_hook))
+        m_chuglHook = hook;
+    return m_chuglHook;
+}
+
 bool ChuckEngine::hasMainThreadHook()
 {
-    return m_chuck != nullptr && m_chuck->getMainThreadHook() != nullptr;
+    return chuglHook() != nullptr;
 }
 
 bool ChuckEngine::runMainThreadHook()
 {
     if (! hasMainThreadHook() || m_hookRunning) return false;
-    Chuck_DL_MainThreadHook* hook = m_chuck->getMainThreadHook();
+    Chuck_DL_MainThreadHook* hook = chuglHook();
     m_hookRunning = true;
     hook->m_hook (hook->m_bindle);   // blocks while the window is open
     m_hookRunning = false;

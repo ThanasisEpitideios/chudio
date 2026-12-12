@@ -16,6 +16,7 @@
 #include <vector>
 
 class ChucK;
+struct Chuck_DL_MainThreadHook;
 
 class ChuckEngine
 {
@@ -27,14 +28,17 @@ public:
         double seconds;     // how long it has been running
     };
 
-    // a global variable of the VM (int, float or Event)
+    // a global variable of the VM (int, float, Event, int[] or float[])
     struct GlobalVar
     {
-        std::string type;   // "int" | "float" | "Event"
+        std::string type;   // "int" | "float" | "Event" | "int[]" | "float[]" ("@array" until the kind is known)
         std::string name;
         double value = 0;
         bool hasValue = false;   // has been read at least once
+        std::vector<double> values;   // arrays: the elements (at most kMaxArray)
+        bool isArray() const { return type == "int[]" || type == "float[]"; }
     };
+    static constexpr size_t kMaxArray = 256;   // longer arrays: only the first kMaxArray elements
 
     struct CompileResult
     {
@@ -92,6 +96,10 @@ public:
     std::vector<GlobalVar> globals();
     uint32_t globalsVersion() const { return m_globalsVersion.load(); }   // changes when the list changes
     void setGlobal (const std::string& name, double value);              // int or float
+    // one element of an int[] or float[] (the size of the array does not change)
+    void setGlobalElement (const std::string& name, int index, double value);
+    // a whole int[] or float[]: the array takes the new size (1..kMaxArray elements)
+    void setGlobalArray (const std::string& name, std::vector<double> values);
     void triggerEvent (const std::string& name);                         // broadcast
 
     ChucK* chuck() { return m_chuck.get(); }
@@ -121,6 +129,7 @@ public:
     // (VM thread) answers about globals; called by callbacks in the .cpp
     void onGlobalsList (std::vector<GlobalVar> list);
     void onGlobalValue (const char* name, double v);
+    void onGlobalArray (const char* name, const char* type, const double* v, size_t n);
 private:
 
     std::unique_ptr<ChucK> m_chuck;
@@ -146,6 +155,8 @@ private:
     std::atomic<float> m_peakL { 0 }, m_peakR { 0 };
     std::vector<float> m_silentIn;
     std::atomic<bool> m_hookRunning { false };
+    Chuck_DL_MainThreadHook* m_chuglHook = nullptr;   // ChuGL's main thread hook, once seen
+    Chuck_DL_MainThreadHook* chuglHook();
     bool m_keeperOn = false;
     uint64_t m_keeperId = 0;
 };

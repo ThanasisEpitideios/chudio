@@ -2,6 +2,13 @@
 //   global float -> slider   (forms: hslider, vslider, knob, number)
 //   global int   -> toggle   (forms: toggle, button, hslider, vslider, knob, number)
 //   global Event -> bang     (broadcast)
+//   global int[] / float[]   -> a row of controls, one per element (forms: boxes, steps,
+//                               pads for 0/1, text). + / − (or text with more or fewer
+//                               numbers) change the size; the code should read size() every step.
+//   Groups: arrays with the same group (a comment "// group a" on the declaration line, or the
+//   group chosen in ⚙, which takes precedence) share one size: changing it resizes them all.
+//   Playhead: "global int pos;  // playhead a" (a group, or an array's name). The code writes the
+//   current step into pos, the panel highlights that element; pos itself is not shown as a control.
 //
 // Form and range are changed from each control's ⚙ and stored in localStorage.
 // Optionally, a comment on the declaration line gives the range/form:
@@ -14,9 +21,14 @@ const FORMS = {
   float: ['hslider', 'vslider', 'knob', 'number'],
   int: ['toggle', 'button', 'hslider', 'vslider', 'knob', 'number'],
   Event: ['bang'],
+  'int[]': ['boxes', 'steps', 'pads', 'text'],
+  'float[]': ['steps', 'boxes', 'text'],
 };
+const isArr = (type) => type.endsWith('[]');
+const sameVal = (a, b) => (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]) : a === b);
 const FORM_LABEL = (f) => t('form.' + f);
-const STORE = 'ckstudio.controls';
+const STORE = 'chudio.controls';
+const MAX_ARRAY = 256;   // as ChuckEngine::kMaxArray
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -40,6 +52,10 @@ window.Controls = function ({ box, emit, codeTexts }) {
   const live = new Map();        // name -> { update(v), busyUntil, dragging, value }
   const guessed = new Map();     // name -> { min, max } from the first value (fixed for the session)
   let openGear = null;
+  const resized = new Map();     // name -> { values, until }: a new size we sent, until the VM shows it
+  let groupOf = new Map();       // array name -> { id, names: [...] } (arrays that share a size)
+  let groupIds = [];             // groups in use (offered in ⚙ next to a..d)
+  let playheads = new Map();     // int global -> target (group id or array name)
 
   const load = () => { try { return JSON.parse(localStorage.getItem(STORE) || '{}'); } catch (e) { return {}; } };
   const save = (all) => { try { localStorage.setItem(STORE, JSON.stringify(all)); } catch (e) { /* */ } };
@@ -56,8 +72,12 @@ window.Controls = function ({ box, emit, codeTexts }) {
         const h = {};
         const r = /(-?\d*\.?\d+)\s*\.\.\s*(-?\d*\.?\d+)/.exec(m[3]);
         if (r) { h.min = +r[1]; h.max = +r[2]; }
-        const w = /\b(knob|vslider|hslider|slider|toggle|button|number)\b/.exec(m[3]);
+        const w = /\b(knob|vslider|hslider|slider|toggle|button|number|boxes|steps|pads|text)\b/.exec(m[3]);
         if (w) h.form = w[1] === 'slider' ? 'hslider' : w[1];
+        const gr = /\bgroup\s+(\w+)/.exec(m[3]);
+        if (gr) h.group = gr[1];
+        const ph = /\bplayhead\s+(\w+)/.exec(m[3]);
+        if (ph) h.playhead = ph[1];
         if (Object.keys(h).length) out.set(m[2], h);
       }
     }
@@ -67,12 +87,17 @@ window.Controls = function ({ box, emit, codeTexts }) {
   function config(g, hint) {
     const u = user[g.name] || {};
     const forms = FORMS[g.type];
-    let form = u.form || (hint && hint.form) || forms[0];
+    const binary = g.type === 'int[]' && g.value.every((x) => x === 0 || x === 1);
+    let form = u.form || (hint && hint.form) || (binary ? 'pads' : forms[0]);
     if (!forms.includes(form)) form = forms[0];
     if (!guessed.has(g.name)) {
-      const v = g.value, a = Math.abs(v);
+      // arrays: the range comes from the largest element
+      const vals = isArr(g.type) ? g.value : [g.value];
+      const hi = Math.max(0, ...vals), lo = Math.min(0, ...vals);
+      const v = hi > -lo ? hi : lo, a = Math.abs(v);
       let min = 0, max = 1;
-      if (g.type === 'int') { max = v > 1 ? niceCeil(v * 2) : 10; min = v < 0 ? -niceCeil(a * 2) : 0; }
+      if (g.type === 'int[]') { if (!binary) { max = lo >= 0 && hi <= 127 ? 127 : niceCeil(Math.max(hi, -lo) * 2); min = lo < 0 ? -max : 0; } }
+      else if (g.type === 'int') { max = v > 1 ? niceCeil(v * 2) : 10; min = v < 0 ? -niceCeil(a * 2) : 0; }
       else if (v > 1) max = niceCeil(v * 2);
       else if (v < 0) { max = niceCeil(a * 2); min = -max; }
       guessed.set(g.name, { min, max });
@@ -92,13 +117,35 @@ window.Controls = function ({ box, emit, codeTexts }) {
 
   // ---------------------------------------------------------------- updates from C++
   function setList(newList) {
-    list = newList;
-    const s = JSON.stringify([list.map((g) => [g.name, g.type]), filter ? [...filter] : null, emptyHtml]);
+    // right after a resize the VM may still answer with the old size: show ours for a moment
+    const t0 = performance.now();
+    list = newList.map((g) => {
+      const r = resized.get(g.name);
+      if (!r) return g;
+      if (t0 > r.until || (Array.isArray(g.value) && g.value.length === r.values.length)) { resized.delete(g.name); return g; }
+      return Object.assign({}, g, { value: r.values, size: r.values.length });
+    });
+    const s = JSON.stringify([list.map((g) => [g.name, g.type, isArr(g.type) ? g.value.length : 0]), filter ? [...filter] : null, emptyHtml]);
     if (s !== sig) { sig = s; render(true); return; }
     const now = performance.now();
     for (const g of list) {
       const c = live.get(g.name);
-      if (c && !c.dragging && now > c.busyUntil && c.value !== g.value) c.update(g.value, false);
+      if (c && !c.dragging && now > c.busyUntil && !sameVal(c.value, g.value)) c.update(g.value, false);
+    }
+    showPlayheads();
+  }
+
+  // the arrays a playhead points to: a group's arrays, or one array
+  const playTargets = (target) => {
+    const names = [];
+    for (const [n, grp] of groupOf) if (grp.id === target) names.push(n);
+    return names.length ? names : live.has(target) ? [target] : [];
+  };
+  function showPlayheads() {
+    for (const [name, target] of playheads) {
+      const g = list.find((x) => x.name === name);
+      if (!g) continue;
+      for (const n of playTargets(target)) { const c = live.get(n); if (c && c.setPlay) c.setPlay(g.value); }
     }
   }
 
@@ -107,6 +154,82 @@ window.Controls = function ({ box, emit, codeTexts }) {
     c.pending = v;
     if (c.timer) return;
     c.timer = setTimeout(() => { c.timer = 0; emit('setValue', { name, value: c.pending }); }, 16);
+  }
+
+  // one element of an array (several elements may change within one drag)
+  function sendEl(c, name, index, v) {
+    c.busyUntil = performance.now() + 400;
+    c.pendingEl = c.pendingEl || new Map();
+    c.pendingEl.set(index, v);
+    if (c.timer) return;
+    c.timer = setTimeout(() => {
+      c.timer = 0;
+      for (const [i, x] of c.pendingEl) emit('setElement', { name, index: i, value: x });
+      c.pendingEl.clear();
+    }, 16);
+  }
+
+  // a whole array with a new size
+  function sendArray(name, values, redraw = true) {
+    values = values.slice(0, MAX_ARRAY);
+    if (!values.length) return;
+    resized.set(name, { values, until: performance.now() + 600 });
+    emit('setArray', { name, values });
+    if (redraw) setList(list);   // redraw with the new size now
+  }
+
+  // grow (copies of the last element) or shrink to len
+  const fitTo = (vals, len) => (len <= vals.length ? vals.slice(0, len)
+    : vals.concat(new Array(len - vals.length).fill(vals.length ? vals[vals.length - 1] : 0)));
+
+  // new size for an array and the rest of its group; own: new values for `name` itself (from text)
+  function resize(name, len, own) {
+    len = Math.max(1, Math.min(MAX_ARRAY, len));
+    const names = groupOf.has(name) ? groupOf.get(name).names : [name];
+    for (const nm of names) {
+      const c = live.get(nm), g = list.find((x) => x.name === nm);
+      const cur = c ? c.value : g ? g.value : null;
+      if (!cur) continue;
+      const vals = nm === name && own ? own : fitTo(cur, len);
+      if (vals.length !== cur.length || nm === name) sendArray(nm, vals, false);
+    }
+    setList(list);
+  }
+
+  // groups: from ⚙ (user[name].group; '' = none) or else from the comment "// group a"
+  const groupName = (name, hint) => {
+    const u = user[name];
+    if (u && u.group !== undefined) return u.group;
+    return (hint && hint.group) || '';
+  };
+  function findGroups(visible, hs) {
+    groupOf = new Map();
+    const byId = new Map();
+    for (const g of visible) {
+      if (!isArr(g.type)) continue;
+      const id = groupName(g.name, hs.get(g.name));
+      if (!id) continue;
+      if (!byId.has(id)) byId.set(id, { id, names: [] });
+      byId.get(id).names.push(g.name);
+      groupOf.set(g.name, byId.get(id));
+    }
+    groupIds = [...byId.keys()];
+  }
+
+  function makeGroup(grp, members) {
+    const el = document.createElement('div');
+    el.className = 'arr-group';
+    const n = Math.max(...members.map((g) => g.value.length));
+    el.innerHTML = `<div class="arr-group-head" title="${t('ctl.arr.groupTitle', { names: grp.names.join(', ') })}">` +
+      `<span class="lbl">${t('ctl.arr.group')} ${esc(grp.id)}</span><span class="arr-size">` +
+      `<button class="sz minus" title="${t('ctl.arr.minus')}">−</button><span class="n">${n}</span>` +
+      `<button class="sz plus" title="${t('ctl.arr.plus')}">+</button></span></div>`;
+    const first = grp.names.find((nm) => members.some((g) => g.name === nm)) || members[0].name;
+    el.querySelector('.sz.plus').onclick = () => resize(first, n + 1);
+    el.querySelector('.sz.minus').onclick = () => resize(first, n - 1);
+    el.querySelector('.sz.minus').disabled = n <= 1;
+    el.querySelector('.sz.plus').disabled = n >= MAX_ARRAY;
+    return el;
   }
 
   // ---------------------------------------------------------------- drawing
@@ -134,10 +257,31 @@ window.Controls = function ({ box, emit, codeTexts }) {
     }
     const order = (g) => (pos.has(g.name) ? pos.get(g.name) : Infinity);
     visible.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
+    findGroups(visible, hs);
+    // playheads: int globals that point to a group or an array on screen; they are not drawn as controls
+    playheads = new Map();
+    for (const g of visible) {
+      const h = hs.get(g.name);
+      if (g.type !== 'int' || !h || !h.playhead) continue;
+      const target = h.playhead;
+      if ([...groupOf.values()].some((grp) => grp.id === target) || visible.some((x) => x.name === target && isArr(x.type)))
+        playheads.set(g.name, target);
+    }
     const grid = document.createElement('div');
     grid.className = 'ctl-grid';
-    for (const g of visible) grid.appendChild(make(g, config(g, hs.get(g.name))));
+    const placed = new Set();
+    for (const g of visible) {
+      if (placed.has(g.name) || playheads.has(g.name)) continue;
+      const grp = groupOf.get(g.name);
+      if (!grp) { grid.appendChild(make(g, config(g, hs.get(g.name)))); continue; }
+      // a group: one box with the shared size, at the place of its first array
+      const members = visible.filter((x) => grp.names.includes(x.name));
+      const gel = makeGroup(grp, members);
+      for (const x of members) { placed.add(x.name); gel.appendChild(make(x, config(x, hs.get(x.name)))); }
+      grid.appendChild(gel);
+    }
     box.appendChild(grid);
+    showPlayheads();
     if (hidden) {
       const b = document.createElement('button');
       b.className = 'link';
@@ -153,8 +297,13 @@ window.Controls = function ({ box, emit, codeTexts }) {
     const isInt = g.type === 'int';
     const c = { value: g.value, busyUntil: 0, dragging: false };
     live.set(g.name, c);
-    const head = `<div class="ctl-head"><span class="ctl-name" title="global ${g.type} ${esc(g.name)}">${esc(g.name)}</span>` +
+    const decl = isArr(g.type) ? `global ${g.type.slice(0, -2)} ${esc(g.name)}[${g.size ?? g.value.length}]` : `global ${g.type} ${esc(g.name)}`;
+    const head = `<div class="ctl-head"><span class="ctl-name" title="${decl}">${esc(g.name)}</span>` +
+      (isArr(g.type) ? `<span class="ctl-val arr-val"></span><span class="arr-size">` +
+        `<button class="sz minus" title="${t('ctl.arr.minus')}">−</button><span class="n">${g.value.length}</span>` +
+        `<button class="sz plus" title="${t('ctl.arr.plus')}">+</button></span>` : '') +
       (g.type === 'Event' ? '' : `<button class="gear" title="${t('ctl.gear.title')}">⚙</button>`) + `</div>`;
+    if (isArr(g.type)) makeArray(el, g, cfg, c, head);
 
     const clampQ = (v) => { v = Math.min(cfg.max, Math.max(cfg.min, v)); return isInt ? Math.round(v) : v; };
     const norm = (v) => (v - cfg.min) / (cfg.max - cfg.min);
@@ -227,11 +376,132 @@ window.Controls = function ({ box, emit, codeTexts }) {
         b.onclick = () => { emit('trigger', { name: g.name }); b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 120); };
         break;
       }
+      default: break;   // arrays: makeArray()
     }
     c.update(g.value, false);
     const gear = el.querySelector('.gear');
     if (gear) gear.onclick = (e) => { e.stopPropagation(); toggleGear(el, g, cfg); };
     return el;
+  }
+
+  // ---------------------------------------------------------------- arrays (int[], float[])
+  function makeArray(el, g, cfg, c, head) {
+    el.classList.add('ctl-arr');
+    const isInt = g.type === 'int[]';
+    const n = g.value.length;
+    const q = (v) => { v = Math.min(cfg.max, Math.max(cfg.min, v)); return isInt ? Math.round(v) : v; };
+    const show = (v) => (isInt ? String(Math.round(v)) : fmt(v, cfg.min, cfg.max, false));
+    let info = null;   // "[3] 67" while you change an element
+    const setEl = (i, v) => {
+      if (i < 0 || i >= n || c.value[i] === v) return;
+      c.value = c.value.slice();
+      c.value[i] = v;
+      draw(i);
+      info.textContent = `[${i}] ${show(v)}`;
+      sendEl(c, g.name, i, v);
+    };
+    let draw = () => {};
+    const cells = [];
+
+    switch (cfg.form) {
+      case 'steps': {
+        el.innerHTML = head + `<div class="steps">${'<div class="step"><div class="sfill"></div></div>'.repeat(n)}</div>`;
+        const box = el.querySelector('.steps');
+        box.querySelectorAll('.sfill').forEach((f) => cells.push(f));
+        draw = (i) => { cells[i].style.height = Math.min(1, Math.max(0, (c.value[i] - cfg.min) / (cfg.max - cfg.min))) * 100 + '%'; };
+        // drag across the bars to "paint" values
+        let last = -1;
+        const at = (ev) => {
+          const r = box.getBoundingClientRect();
+          const i = Math.min(n - 1, Math.max(0, Math.floor((ev.clientX - r.left) / r.width * n)));
+          const v = q(cfg.min + (r.bottom - ev.clientY) / r.height * (cfg.max - cfg.min));
+          // a fast drag skips bars: fill in the ones between
+          if (last >= 0 && Math.abs(i - last) > 1) for (let k = Math.min(i, last) + 1; k < Math.max(i, last); k++) setEl(k, v);
+          setEl(i, v);
+          last = i;
+        };
+        box.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          box.setPointerCapture(e.pointerId);
+          c.dragging = true; last = -1;
+          at(e);
+          box.onpointermove = at;
+          box.onpointerup = box.onpointercancel = () => { c.dragging = false; box.onpointermove = null; };
+        });
+        box.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          const r = box.getBoundingClientRect();
+          const i = Math.min(n - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * n)));
+          const step = isInt ? 1 : (cfg.max - cfg.min) * (e.shiftKey ? 0.002 : 0.02);
+          setEl(i, q(c.value[i] - Math.sign(e.deltaY) * step));
+        }, { passive: false });
+        break;
+      }
+      case 'boxes': {
+        el.innerHTML = head + `<div class="boxes">${`<input type="number" step="${isInt ? 1 : 'any'}">`.repeat(n)}</div>`;
+        el.querySelectorAll('.boxes input').forEach((inp, i) => {
+          cells.push(inp);
+          inp.title = `[${i}]`;
+          inp.onchange = () => { const v = isInt ? Math.round(+inp.value) : +inp.value; if (inp.value !== '' && !isNaN(v)) setEl(i, v); else draw(i); };
+          inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); };
+          inp.onfocus = () => { c.dragging = true; };
+          inp.onblur = () => { c.dragging = false; };
+        });
+        draw = (i) => { if (document.activeElement !== cells[i]) cells[i].value = isInt ? Math.round(c.value[i]) : +c.value[i].toFixed(4); };
+        break;
+      }
+      case 'pads': {
+        el.innerHTML = head + `<div class="pads">${'<button class="pad"></button>'.repeat(n)}</div>`;
+        el.querySelectorAll('.pad').forEach((b, i) => {
+          cells.push(b);
+          b.title = `[${i}]`;
+          b.onclick = () => setEl(i, c.value[i] !== 0 ? 0 : 1);
+        });
+        draw = (i) => cells[i].classList.toggle('on', c.value[i] !== 0);
+        break;
+      }
+      case 'text': {
+        el.innerHTML = head + `<input type="text" class="arr-text" spellcheck="false">`;
+        const inp = el.querySelector('.arr-text');
+        draw = () => { if (document.activeElement !== inp) inp.value = c.value.map(show).join(' '); };
+        // "62 65 69 72" + Enter: the array becomes these numbers (and takes their count as its size)
+        const apply = () => {
+          const nums = inp.value.split(/[\s,]+/).filter((x) => x !== '').map(Number);
+          const bad = !nums.length || nums.some(isNaN);
+          inp.classList.toggle('bad', bad);
+          if (bad) return;
+          const vals = nums.map((v) => (isInt ? Math.round(v) : v));
+          if (vals.length !== n) resize(g.name, vals.length, vals);   // the group follows
+          else vals.forEach((v, i) => setEl(i, v));
+        };
+        inp.onkeydown = (e) => { if (e.key === 'Enter') { apply(); inp.blur(); } if (e.key === 'Escape') inp.blur(); };
+        inp.onchange = apply;
+        inp.onfocus = () => { c.dragging = true; };
+        inp.onblur = () => { c.dragging = false; draw(0); };
+        break;
+      }
+    }
+    info = el.querySelector('.arr-val');
+    // playhead: the element being played (pos % size)
+    let playing = -1;
+    c.setPlay = (pos) => {
+      const i = cells.length ? ((Math.round(pos) % cells.length) + cells.length) % cells.length : -1;
+      if (i === playing) return;
+      const cell = (k) => (cfg.form === 'steps' ? cells[k].parentElement : cells[k]);
+      if (playing >= 0 && cells[playing]) cell(playing).classList.remove('play');
+      playing = i;
+      if (i >= 0 && cells.length > 1) cell(i).classList.add('play');
+    };
+    // + repeats the last element, − drops it
+    el.querySelector('.sz.plus').onclick = () => resize(g.name, n + 1);
+    el.querySelector('.sz.minus').onclick = () => resize(g.name, n - 1);
+    el.querySelector('.sz.minus').disabled = n <= 1;
+    el.querySelector('.sz.plus').disabled = n >= MAX_ARRAY;
+    c.update = (vals) => {
+      c.value = vals.slice();
+      for (let i = 0; i < n; i++) draw(i);
+      info.textContent = (g.size ?? n) > n ? `${n} / ${g.size}` : '';   // only the first MAX_ARRAY are shown
+    };
   }
 
   function drag(el, c, valueFrom, jump, cfg, clampQ) {
@@ -264,11 +534,17 @@ window.Controls = function ({ box, emit, codeTexts }) {
     pop.className = 'gear-pop';
     pop._for = g.name;
     const forms = FORMS[g.type];
-    const hasRange = !['toggle', 'button', 'number'].includes(cfg.form);
+    const hasRange = !['toggle', 'button', 'number', 'boxes', 'pads', 'text'].includes(cfg.form);
     pop.innerHTML =
       `<div class="seg">${forms.map((f) => `<button data-f="${f}" class="${f === cfg.form ? 'on' : ''}">${FORM_LABEL(f)}</button>`).join('')}</div>` +
       (hasRange ? `<div class="range"><label>min <input type="number" step="any" class="mn" value="${cfg.min}"></label>` +
         `<label>max <input type="number" step="any" class="mx" value="${cfg.max}"></label></div>` : '') +
+      (isArr(g.type) ? (() => {
+        const cur = groupOf.has(g.name) ? groupOf.get(g.name).id : '';
+        const ids = [...new Set(['', 'a', 'b', 'c', 'd', ...groupIds])];
+        return `<div class="grp"><span>${t('ctl.arr.group')}</span>` +
+          ids.map((id) => `<button data-g="${esc(id)}" class="${id === cur ? 'on' : ''}">${id ? esc(id) : '—'}</button>`).join('') + `</div>`;
+      })() : '') +
       `<div class="row"><button class="link rs">${t('ctl.reset')}</button><button class="link hd">${t('ctl.hide')}</button></div>`;
     pop.addEventListener('pointerdown', (e) => e.stopPropagation());
     pop.querySelectorAll('.seg button').forEach((b) => { b.onclick = () => { openGear = null; setUser(g.name, { form: b.dataset.f }); }; });
@@ -279,6 +555,7 @@ window.Controls = function ({ box, emit, codeTexts }) {
     pop.querySelectorAll('.range input').forEach((i) => { i.onchange = apply; i.onkeydown = (e) => { if (e.key === 'Enter') apply(); }; });
     pop.querySelector('.rs').onclick = () => { openGear = null; guessed.delete(g.name); delete user[g.name]; save(user); render(true); };
     pop.querySelector('.hd').onclick = () => { openGear = null; setUser(g.name, { hidden: true }); };
+    pop.querySelectorAll('.grp button').forEach((b) => { b.onclick = () => { openGear = null; setUser(g.name, { group: b.dataset.g }); }; });
     el.appendChild(pop);
     openGear = pop;
     // keep it inside the panel

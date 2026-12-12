@@ -7,7 +7,6 @@ void setMacAppearance (int mode);
 
 // Sends an edit command (e.g. "copy:") to the element that has focus (the WebView).
 // This way the menu's Cut/Copy/Paste work in the editor and in text fields.
-void sendMacEditAction (const char* selector);
 
 // ChuGL: GLFW installs its own NSApp delegate when it opens the window.
 // We keep JUCE's delegate and restore it (otherwise Quit does not work properly).
@@ -37,3 +36,8 @@ void flushMacDisplay();
 // A macOS run loop timer (in all modes) fires normally there too.
 void startMacRunLoopTimer (double hz, void (*callback) (void*), void* context);
 void stopMacRunLoopTimer();
+
+// ⌘ shortcuts by physical key (the same key on an English or a Greek keyboard), before the
+// window, the WebView or the menu see them. handler(keyCode, mods) returns true if it used the key.
+// mods: 1 = command, 2 = shift, 4 = option, 8 = control
+void installMacShortcutMonitor (bool (*handler) (int keyCode, int mods, void* context), void* context);

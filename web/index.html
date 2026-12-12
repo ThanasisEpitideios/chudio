@@ -2,10 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>ChucK Studio</title>
+<title>Chudio</title>
 <script>
   // theme before the page is drawn (no white flash); the app sends the saved one afterwards
-  document.documentElement.dataset.theme = localStorage.getItem('ckstudio.theme') || 'dark';
+  // (from ChucK Studio, the old name: its saved settings move to the new keys once)
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith('ckstudio.')) {
+    const nk = 'chudio.' + k.slice(9); if (localStorage.getItem(nk) === null) localStorage.setItem(nk, localStorage.getItem(k)); localStorage.removeItem(k); } } catch (e) { /* */ }
+  document.documentElement.dataset.theme = localStorage.getItem('chudio.theme') || 'dark';
 </script>
 <link rel="stylesheet" href="app.css">
 </head>

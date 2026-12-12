@@ -24,7 +24,7 @@ const en = {
   'vm.running.title': 'The VM is running. Click: stop (stops all shreds, clears the globals)',
   'vm.stopped.title': 'The VM is stopped. Click: start',
   'vm.time.title': 'VM time (now) since it started',
-  'vm.stopped.log': '[studio] The VM is stopped: press the VM button to start it.',
+  'vm.stopped.log': '[chudio] The VM is stopped: press the VM button to start it.',
   'vm.stop.ask': 'Stop the VM? All shreds will stop and the globals will be cleared.',
   'vm.stop.ok': 'Stop VM',
   // sidebar
@@ -46,7 +46,7 @@ const en = {
   'panel.popped': 'The controls of “{name}” are in a separate window.',
   'panel.noGlobals': 'This script declares no <code>global</code> variables.',
   'panel.notRunning': 'This script is not running. Add it in the main window.',
-  'panel.noneRunning': '[studio] No script is running: Add one first.',
+  'panel.noneRunning': '[chudio] No script is running: Add one first.',
   'panel.help': 'Every <code>global</code> becomes a control:<br><code>global float</code> → slider<br>' +
     '<code>global int</code> → button<br><code>global Event</code> → bang',
   // controls
@@ -55,10 +55,13 @@ const en = {
   'ctl.reset': 'reset', 'ctl.hide': 'hide',
   'form.hslider': 'horizontal', 'form.vslider': 'vertical', 'form.knob': 'knob', 'form.number': 'number',
   'form.toggle': 'on/off', 'form.button': 'momentary', 'form.bang': 'bang',
+  'ctl.arr.group': 'group', 'ctl.arr.groupTitle': 'shared size: {names}',
+  'ctl.arr.plus': 'add an element (copy of the last)', 'ctl.arr.minus': 'remove the last element',
+  'form.boxes': 'numbers', 'form.steps': 'steps', 'form.pads': 'on/off pads', 'form.text': 'text',
   // console
   'console': 'Console', 'console.clear': 'clear',
-  'save.failed': '[studio] saving failed',
-  'save.done': '[studio] saved: {path}',
+  'save.failed': '[chudio] saving failed',
+  'save.done': '[chudio] saved: {path}',
   // dialog
   'dlg.cancel': 'Cancel',
   // autocomplete
@@ -67,7 +70,7 @@ const en = {
   'snip.fun': 'Function', 'snip.spork': 'New shred', 'snip.print': 'Print to the console',
   'snip.class': 'UGen class',
   // welcome code (first launch only)
-  'welcome': `// Welcome to ChucK Studio
+  'welcome': `// Welcome to Chudio
 // ⌘↩ Add · ⌘\\ Replace · ⌘⌫ Remove · ⌘. Stop all
 //
 // Every global becomes a control in the panel on the right:
@@ -95,7 +98,7 @@ const el = {
   'vm.running.title': 'Η VM τρέχει. Κλικ: stop (σταματά όλα τα shreds, σβήνει τα globals)',
   'vm.stopped.title': 'Η VM είναι σταματημένη. Κλικ: start',
   'vm.time.title': 'Χρόνος της VM (now) από την εκκίνησή της',
-  'vm.stopped.log': '[studio] Η VM είναι σταματημένη: πάτα το κουμπί VM για να ξεκινήσει.',
+  'vm.stopped.log': '[chudio] Η VM είναι σταματημένη: πάτα το κουμπί VM για να ξεκινήσει.',
   'vm.stop.ask': 'Stop της VM; Θα σταματήσουν όλα τα shreds και θα σβηστούν τα globals.',
   'vm.stop.ok': 'Stop VM',
   'side.files': 'Ανοιχτά αρχεία',
@@ -114,7 +117,7 @@ const el = {
   'panel.popped': 'Τα controls του «{name}» είναι σε ξεχωριστό παράθυρο.',
   'panel.noGlobals': 'Το script δεν δηλώνει <code>global</code> μεταβλητές.',
   'panel.notRunning': 'Το script δεν τρέχει. Κάνε Add στο κύριο παράθυρο.',
-  'panel.noneRunning': '[studio] Κανένα script δεν τρέχει: κάνε πρώτα Add.',
+  'panel.noneRunning': '[chudio] Κανένα script δεν τρέχει: κάνε πρώτα Add.',
   'panel.help': 'Κάθε <code>global</code> γίνεται control:<br><code>global float</code> → slider<br>' +
     '<code>global int</code> → κουμπί<br><code>global Event</code> → bang',
   'ctl.gear.title': 'Μορφή και εύρος',
@@ -122,15 +125,18 @@ const el = {
   'ctl.reset': 'επαναφορά', 'ctl.hide': 'απόκρυψη',
   'form.hslider': 'οριζόντιο', 'form.vslider': 'κάθετο', 'form.knob': 'ποτενσιόμετρο', 'form.number': 'αριθμός',
   'form.toggle': 'on/off', 'form.button': 'στιγμιαίο', 'form.bang': 'bang',
+  'ctl.arr.group': 'ομάδα', 'ctl.arr.groupTitle': 'κοινό μέγεθος: {names}',
+  'ctl.arr.plus': 'προσθήκη στοιχείου (αντίγραφο του τελευταίου)', 'ctl.arr.minus': 'αφαίρεση του τελευταίου στοιχείου',
+  'form.boxes': 'αριθμοί', 'form.steps': 'βήματα', 'form.pads': 'κουμπιά on/off', 'form.text': 'κείμενο',
   'console': 'Κονσόλα', 'console.clear': 'καθαρισμός',
-  'save.failed': '[studio] η αποθήκευση απέτυχε',
-  'save.done': '[studio] αποθηκεύτηκε: {path}',
+  'save.failed': '[chudio] η αποθήκευση απέτυχε',
+  'save.done': '[chudio] αποθηκεύτηκε: {path}',
   'dlg.cancel': 'Άκυρο',
   'snip.gfloat': 'Slider στο πάνελ', 'snip.gint': 'Κουμπί on/off στο πάνελ',
   'snip.gevent': 'Κουμπί bang στο πάνελ (broadcast)', 'snip.while': 'Βρόχος με χρόνο',
   'snip.fun': 'Συνάρτηση', 'snip.spork': 'Νέο shred', 'snip.print': 'Εκτύπωση στην κονσόλα',
   'snip.class': 'Κλάση UGen',
-  'welcome': `// Καλώς ήρθες στο ChucK Studio
+  'welcome': `// Καλώς ήρθες στο Chudio
 // ⌘↩ Add · ⌘\\ Replace · ⌘⌫ Remove · ⌘. Stop all
 //
 // Κάθε global γίνεται control στο πάνελ δεξιά:
@@ -143,7 +149,7 @@ const el = {
 };
 
 const DICTS = { en, el };
-const STORE = 'ckstudio.lang';
+const STORE = 'chudio.lang';
 let lang = 'en';
 try { lang = localStorage.getItem(STORE) || 'en'; } catch (e) { /* */ }
 if (!DICTS[lang]) lang = 'en';

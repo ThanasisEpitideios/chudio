@@ -278,6 +278,91 @@ int main (int argc, char** argv)
         e.drainConsole();
     }
 
+    // ---- 4d. arrays: int[] / float[] are read whole and changed one element at a time ----
+    {
+        e.removeAll();
+        runFor (e, 0.02);
+        const char* codeA = R"(
+            global int notes[4];   [60, 64, 67, 72] @=> int init[];
+            for (0 => int i; i < 4; i++) init[i] => notes[i];
+            global float amps[3];  0.25 => amps[0];
+            global int pos;
+            SinOsc s => dac;
+            while (true) {
+                for (0 => int i; i < 4; i++) { i => pos; Std.mtof(notes[i]) => s.freq; amps[0] => s.gain; 50::ms => now; }
+            }
+        )";
+        auto ra = e.add (codeA, "/tmp/arrays.ck");
+        check ("arrays compile", ra.ok, ra.errors);
+        runFor (e, 0.05);
+        auto ga = pollGlobals (e);
+        auto* notes = find (ga, "notes");
+        auto* amps = find (ga, "amps");
+        check ("int[] listed", notes && notes->type == "int[]", notes ? notes->type : "missing");
+        check ("float[] listed", amps && amps->type == "float[]", amps ? amps->type : "missing");
+        check ("int[] values read", notes && notes->values == std::vector<double> ({ 60, 64, 67, 72 }));
+        check ("float[] size 3", amps && amps->values.size() == 3 && std::fabs (amps->values[0] - 0.25) < 1e-9);
+        float pa = runFor (e, 0.1);
+        check ("array drives gain 0.25", std::fabs (pa - 0.25f) < 0.02f, std::to_string (pa));
+
+        e.setGlobalElement ("notes", 2, 69.4);   // rounded to 69
+        e.setGlobalElement ("amps", 0, 0.5);
+        e.setGlobalElement ("notes", 9, 1);      // out of range: ignored
+        runFor (e, 0.05);
+        ga = pollGlobals (e);
+        notes = find (ga, "notes");
+        amps = find (ga, "amps");
+        check ("int[] element set", notes && notes->values == std::vector<double> ({ 60, 64, 69, 72 }));
+        check ("size unchanged", notes && notes->values.size() == 4 && notes->value == 4.0);
+        check ("float[] element set", amps && std::fabs (amps->values[0] - 0.5) < 1e-9);
+        pa = runFor (e, 0.1);
+        check ("new gain heard without replace", std::fabs (pa - 0.5f) < 0.02f, std::to_string (pa));
+
+        // the shred did not restart: pos keeps counting through the pattern
+        statusRound (e);
+        auto sh = e.shreds();
+        check ("same shred still running", sh.size() == 1 && ! ra.shredIds.empty() && sh[0].id == ra.shredIds[0]);
+        e.removeAll();
+        runFor (e, 0.02);
+    }
+
+    // ---- 4e. arrays change size while the code plays (the code reads size() every step) ----
+    {
+        const char* codeR = R"(
+            global int seq[4];
+            for (0 => int i; i < 4; i++) 60 + i => seq[i];
+            global int seen;
+            SinOsc s => dac; 0.3 => s.gain;
+            0 => int step;
+            while (true) { seq.size() => seen; Std.mtof(seq[step % seq.size()]) => s.freq; step++; 10::ms => now; }
+        )";
+        auto rr = e.add (codeR, "/tmp/resize.ck");
+        check ("resize code compiles", rr.ok, rr.errors);
+        runFor (e, 0.05);
+        pollGlobals (e);
+        e.setGlobalArray ("seq", { 60, 62, 64, 65, 67, 69.6 });   // grow
+        runFor (e, 0.1);
+        auto gr = pollGlobals (e);
+        auto* seq = find (gr, "seq");
+        auto* seen = find (gr, "seen");
+        check ("array grew to 6", seq && seq->values == std::vector<double> ({ 60, 62, 64, 65, 67, 70 }), seq ? std::to_string (seq->values.size()) : "missing");
+        check ("code sees size 6", seen && seen->value == 6.0, seen ? std::to_string (seen->value) : "missing");
+        e.setGlobalArray ("seq", { 72, 74 });                    // shrink below the old step
+        float pr = runFor (e, 0.2);
+        gr = pollGlobals (e);
+        seen = find (gr, "seen");
+        check ("code sees size 2", seen && seen->value == 2.0, seen ? std::to_string (seen->value) : "missing");
+        check ("still sounds after shrink", pr > 0.2f, std::to_string (pr));
+        statusRound (e);
+        auto sh = e.shreds();
+        check ("shred survived resizes", sh.size() == 1 && ! rr.shredIds.empty() && sh[0].id == rr.shredIds[0]);
+        e.setGlobalArray ("seq", {});                            // empty: ignored
+        runFor (e, 0.05);
+        check ("empty resize ignored", find (pollGlobals (e), "seq")->values.size() == 2);
+        e.removeAll();
+        runFor (e, 0.02);
+    }
+
     // ---- 5. scope ----
     e.add ("SinOsc s => dac; 0.5 => s.gain; 1::day => now;", "scope.ck");
     runFor (e, 0.1);

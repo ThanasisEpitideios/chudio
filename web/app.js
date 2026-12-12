@@ -1,4 +1,4 @@
-// ChucK Studio: the UI. Talks to C++ through window.__JUCE__.backend.
+// Chudio: the UI. Talks to C++ through window.__JUCE__.backend.
 (function () {
 'use strict';
 
@@ -103,7 +103,7 @@ function log(text, cls) {
     if (!c) {
       if (/error|syntax|undefined|cannot|failed/i.test(line)) c = 'err';
       else if (/warning/i.test(line)) c = 'warn';
-      else if (/^\[chuck\]|^\[studio\]/.test(line)) c = 'sys';
+      else if (/^\[chuck\]|^\[chudio\]/.test(line)) c = 'sys';
     }
     if (c) div.className = c;
     pre.appendChild(div);
@@ -192,7 +192,7 @@ function saveSession() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
-      localStorage.setItem('ckstudio.session.v2', JSON.stringify({
+      localStorage.setItem('chudio.session.v2', JSON.stringify({
         active: tabs.indexOf(activeTab),
         tabs: tabs.map((t) => ({ name: t.name, path: t.path, code: t.model.getValue(), dirty: t.dirty })),
       }));
@@ -202,7 +202,7 @@ function saveSession() {
 
 function restoreSession() {
   try {
-    const s = JSON.parse(localStorage.getItem('ckstudio.session.v2') || 'null');
+    const s = JSON.parse(localStorage.getItem('chudio.session.v2') || 'null');
     if (!s || !s.tabs || !s.tabs.length) return false;
     for (const t of s.tabs) { const tab = newTab(t.name, t.code, t.path); tab.dirty = !!t.dirty; }
     selectTab(tabs[Math.max(0, Math.min(s.active, tabs.length - 1))]);
@@ -234,7 +234,7 @@ function replace() {
 function removeShred() {
   if (!activeTab || !activeTab.shred) return;
   const t = activeTab;
-  log(`[studio] remove shred ${t.shred} (${t.name})`, 'sys');
+  log(`[chudio] remove shred ${t.shred} (${t.name})`, 'sys');
   emit('remove', { shred: t.shred, path: t.path || t.name });
   t.shred = 0;
 }
@@ -269,7 +269,7 @@ on('compiled', (p) => {
     scripts.set(key, sc);
     panelSel = key;
     t.shred = p.shreds[p.shreds.length - 1];
-    if (!panelView) log(`[studio] ${p.replace ? 'replace' : 'add'} → shred ${t.shred} (${t.name})`, 'sys');
+    if (!panelView) log(`[chudio] ${p.replace ? 'replace' : 'add'} → shred ${t.shred} (${t.name})`, 'sys');
     ctl.refresh();   // the comment hints may have changed
     renderPanel();
   }
@@ -492,7 +492,7 @@ const resolvedDark = () => theme === 'dark' || (theme === 'auto' && systemDark.m
 function applyTheme(t) {
   theme = THEMES.includes(t) ? t : 'dark';
   document.documentElement.dataset.theme = theme;
-  try { localStorage.setItem('ckstudio.theme', theme); } catch (e) { /* */ }
+  try { localStorage.setItem('chudio.theme', theme); } catch (e) { /* */ }
   $('theme-text').textContent = tr('theme.' + theme);
   if (monaco) monaco.editor.setTheme(resolvedDark() ? 'ck-dark' : 'ck-light');
 }
@@ -541,21 +541,68 @@ const COMMANDS = {
   vmToggle: () => $('btn-vm').onclick(),
   popout: () => $('btn-popout').onclick(),
   clearConsole: () => $('btn-clear').onclick(),
-  undo: editorAction('undo'),
-  redo: editorAction('redo'),
+  undo: () => (textField() ? document.execCommand('undo') : editorAction('undo')()),
+  redo: () => (textField() ? document.execCommand('redo') : editorAction('redo')()),
   find: () => { if (editor) { editor.focus(); editor.getAction('actions.find').run(); } },
   findReplace: () => { if (editor) { editor.focus(); editor.getAction('editor.action.startFindReplaceAction').run(); } },
   comment: editorAction('editor.action.commentLine'),
-  // (Windows; on the Mac the system does these itself)
-  cut: () => document.execCommand('cut'),
-  copy: () => document.execCommand('copy'),
-  paste: () => editorAction('editor.action.clipboardPasteAction')(),
-  selectAll: () => (editor && editor.hasTextFocus() ? editorAction('editor.action.selectAll')() : document.execCommand('selectAll')),
+  // from the menu (and shortcuts the menu catches): done here, the clipboard goes through C++
+  cut: () => copyText(true),
+  copy: () => copyText(false),
+  paste: () => { pasteTarget = textField() || 'editor'; emit('clipboardGet'); },
+  selectAll: () => {
+    const f = textField();
+    if (f) f.select();
+    else if (editor) { editor.focus(); editor.setSelection(editor.getModel().getFullModelRange()); }
+  },
 };
+
+// a focused text field outside the editor (panel number boxes, ⚙ fields)
+function textField() {
+  const a = document.activeElement;
+  return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && !a.closest('.monaco-editor') ? a : null;
+}
+function copyText(cut) {
+  const f = textField();
+  if (f) {
+    const a = f.selectionStart ?? 0, b = f.selectionEnd ?? 0;
+    if (a === b) return;
+    emit('clipboardSet', { text: f.value.slice(a, b) });
+    if (cut) { f.setRangeText('', a, b, 'end'); f.dispatchEvent(new Event('input', { bubbles: true })); }
+    return;
+  }
+  if (!editor) return;
+  const model = editor.getModel();
+  let sels = editor.getSelections().filter((r) => !r.isEmpty());
+  let text;
+  if (sels.length) text = sels.map((r) => model.getValueInRange(r)).join('\n');
+  else {
+    // no selection: the whole line (as in Monaco and VS Code)
+    const ln = editor.getPosition().lineNumber;
+    text = model.getLineContent(ln) + '\n';
+    sels = [new monaco.Range(ln, 1, ln + 1, 1)];
+  }
+  emit('clipboardSet', { text });
+  if (cut) {
+    editor.focus();
+    editor.pushUndoStop();
+    editor.executeEdits('cut', sels.map((range) => ({ range, text: '' })));
+    editor.pushUndoStop();
+  }
+}
+let pasteTarget = null;
+on('clipboardText', (p) => {
+  const tgt = pasteTarget;
+  pasteTarget = null;
+  if (!tgt || typeof p.text !== 'string') return;
+  if (tgt === 'editor') { if (editor && !panelView) { editor.focus(); editor.trigger('keyboard', 'paste', { text: p.text }); } }
+  else { tgt.focus(); tgt.setRangeText(p.text, tgt.selectionStart ?? 0, tgt.selectionEnd ?? 0, 'end'); tgt.dispatchEvent(new Event('input', { bubbles: true })); }
+});
 // A key may arrive both as a keydown and as a menu command: it runs once.
 let lastKeyCmd = { cmd: '', at: 0 };
+const EDIT_CMDS = ['cut', 'copy', 'paste', 'selectAll', 'undo', 'redo'];
 on('menu', (p) => {
-  if (panelView || !COMMANDS[p.cmd]) return;
+  if (!COMMANDS[p.cmd] || (panelView && !EDIT_CMDS.includes(p.cmd))) return;   // pop-out: edit commands only
   if (p.cmd === lastKeyCmd.cmd && performance.now() - lastKeyCmd.at < 400) return;
   COMMANDS[p.cmd]();
 });
@@ -611,10 +658,12 @@ function makeMockBackend() {
   let shredId = 0, t0 = Date.now();
   const shreds = [], globals = new Map();
   let mockTheme = 'dark', mockVm = true, mockGroups = null;
-  const reG = /global\s+(float|int|Event)\s+(\w+)\s*;(?:\s*(-?[\d.]+)\s*=>\s*\2\s*;)?/g;
+  const reG = /global\s+(float|int|Event)\s+(\w+)(?:\s*\[(\d+)\])?\s*;(?:\s*(-?[\d.]+)\s*=>\s*\2\s*;)?/g;
   const status = () => fire('shreds', { list: shreds.map((s) => ({ ...s, seconds: (Date.now() - s.t) / 1000 })), now: (Date.now() - t0) / 1000 });
   setInterval(status, 250);
   setInterval(() => fire('globals', { list: [...globals.values()] }), 66);
+  // a running step sequencer moves its playhead (a global int named pos)
+  setInterval(() => { const g = globals.get('pos'); if (g && shreds.length) g.value = (g.value + 1) % 64; }, 250);
   setInterval(() => {
     const val = (n, d) => (globals.has(n) ? globals.get(n).value : d);
     const per = 8 + (72 - val('pitch', 45)) * 0.6, b = Math.min(1, val('cutoff', 3000) / 3000);
@@ -638,7 +687,9 @@ function makeMockBackend() {
           const sid = ++shredId;
           shreds.push({ id: sid, name: p.name, t: Date.now() });
           let m; reG.lastIndex = 0;
-          while ((m = reG.exec(p.code))) globals.set(m[2], { name: m[2], type: m[1], value: +(m[3] || 0) });
+          while ((m = reG.exec(p.code)))
+            globals.set(m[2], m[3] ? { name: m[2], type: m[1] + '[]', value: new Array(+m[3]).fill(0), size: +m[3] }
+                                   : { name: m[2], type: m[1], value: +(m[4] || 0) });
           fire('compiled', { tab: p.tab, ok: true, shreds: [sid], errors: '' });
           status();
         } else if (id === 'remove' || id === 'removeAll') {
@@ -646,6 +697,10 @@ function makeMockBackend() {
           status();
         } else if (id === 'setValue') {
           const g = globals.get(p.name); if (g) g.value = p.value;
+        } else if (id === 'setArray') {
+          const g = globals.get(p.name); if (g && p.values.length) { g.value = p.values.slice(); g.size = p.values.length; }
+        } else if (id === 'setElement') {
+          const g = globals.get(p.name); if (g && p.index < g.value.length) { g.value = g.value.slice(); g.value[p.index] = p.value; }
         } else if (id === 'trigger') {
           fire('console', { text: `(mock) broadcast ${p.name}\n` });
         } else if (id === 'popout') {

@@ -2,7 +2,7 @@
 
 #include "MainComponent.h"
 
-class ChucKStudioApp : public juce::JUCEApplication
+class ChudioApp : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override { return JUCE_APPLICATION_NAME_STRING; }
@@ -62,4 +62,4 @@ private:
     std::unique_ptr<MainWindow> window;
 };
 
-START_JUCE_APPLICATION (ChucKStudioApp)
+START_JUCE_APPLICATION (ChudioApp)

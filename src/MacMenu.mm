@@ -11,11 +11,6 @@ void setMacAppearance (int mode)
     [NSApp setAppearance:a];
 }
 
-void sendMacEditAction (const char* selector)
-{
-    [NSApp sendAction:NSSelectorFromString ([NSString stringWithUTF8String:selector]) to:nil from:nil];
-}
-
 void* macAppDelegate()
 {
     return (__bridge void*) [NSApp delegate];
@@ -199,4 +194,18 @@ void stopMacRunLoopTimer()
     CFRunLoopTimerInvalidate (g_rlTimer);
     CFRelease (g_rlTimer);
     g_rlTimer = nullptr;
+}
+
+void installMacShortcutMonitor (bool (*handler) (int, int, void*), void* context)
+{
+    static id monitor = nil;
+    if (monitor != nil) return;
+    monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent* (NSEvent* e)
+    {
+        NSEventModifierFlags f = [e modifierFlags];
+        if ((f & NSEventModifierFlagCommand) == 0) return e;
+        int mods = 1 | ((f & NSEventModifierFlagShift) ? 2 : 0) | ((f & NSEventModifierFlagOption) ? 4 : 0)
+                     | ((f & NSEventModifierFlagControl) ? 8 : 0);
+        return handler ((int) [e keyCode], mods, context) ? nil : e;
+    }];
 }

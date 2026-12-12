@@ -1,12 +1,13 @@
-<p align="center"><img src="assets/logo-readme.png" alt="ChucK Studio" width="240"></p>
+<p align="center"><img src="assets/logo-readme.png" alt="Chudio" width="240"></p>
 
-# ChucK Studio
+# Chudio
 
-> **Beta.** ChucK Studio is early, in-progress software. It works for everyday use on macOS,
+> **Beta.** Chudio is early, in-progress software. It works for everyday use on macOS,
 > but expect bugs and changes. The Windows build has not been tested yet.
-> Bug reports and ideas are welcome in [Issues](https://github.com/ThanasisEpitideios/chuck-studio/issues).
+> Bug reports and ideas are welcome in [Issues](https://github.com/ThanasisEpitideios/chudio/issues).
 
 A modern environment for [ChucK](https://chuck.stanford.edu) (a successor to miniAudicle), as a desktop app for macOS and Windows.
+*Chudio* = ChucK + studio + audio.
 
 - **Monaco** editor (the one in VS Code), with ChucK syntax colors, autocomplete and inline error markers.
 - **Add / Replace / Remove / Stop all** as in miniAudicle, a shred list and a console.
@@ -40,11 +41,30 @@ while (true) { cutoff => f.freq; (play ? volume : 0.0) => s.gain; 10::ms => now;
 | `global float` | horizontal slider | vertical slider, knob, number |
 | `global int` | on/off button (0/1) | momentary button (1 while pressed), slider, knob, number (whole values) |
 | `global Event` | bang button | calls `broadcast()`, e.g. `hit => now;` in the code |
+| `global int name[8]` | a row of number boxes (on/off pads if all values are 0/1) | steps (vertical bars, like a step sequencer), on/off pads, text (`62 65 69 72` + Enter) |
+| `global float name[8]` | steps | number boxes, text |
 
 - **Form and range** (min/max) are changed from each control's ⚙, which can also hide or restore it. Settings are stored per global name.
-- **Optional comment** on the declaration line: a form (`knob`, `vslider`, `hslider`, `toggle`, `button`, `number`) and a range `min..max`, e.g. `// vslider 0..1`. It is only a comment, so the code stays portable. Changes made from ⚙ take precedence.
+- **Optional comment** on the declaration line: a form (`knob`, `vslider`, `hslider`, `toggle`, `button`, `number`; for arrays `boxes`, `steps`, `pads`, `text` and `group <name>`; `playhead <group>` on an int) and a range `min..max`, e.g. `// vslider 0..1`. It is only a comment, so the code stays portable. Changes made from ⚙ take precedence.
+- **Arrays** change while the code plays: no Replace, and the pattern does not start over
+  (see `examples/step-sequencer.ck`). On steps, drag across the bars to draw values.
+  **+ / −** next to the name add an element (a copy of the last) or remove the last one; in the text form,
+  typing more or fewer numbers gives the array that size (1 to 256 elements). The code should read
+  `arr.size()` every time (e.g. `arr[step % arr.size()]`), not keep it in a variable: an index past
+  the new end stops the shred with an out-of-bounds error.
+- **Groups of arrays** share one size, like groups in a DAW: `// group a` on the declaration line, or
+  group a / b / c / d (or none) in the array's ⚙, which takes precedence. A group is shown in one box;
+  its − / + resize every array in it, and so does typing a new length in any of them. Arrays without
+  a group are independent, even when they have the same size.
+- **Playhead:** `global int pos;  // playhead a` (a group, or an array's name). The code writes the step it plays
+  (`step % notes.size() => pos;`) and the panel highlights that element in every array of the group;
+  `pos` itself is not shown as a control.
+  Comment hints work here too: `boxes`, `steps`, `pads`, `text`, plus a range for steps.
 - Without a hint, the range comes from the first value (e.g. 0.3 → 0..1, 1200 → 0..5000).
 - If the code changes a global, the control follows (read 15 times a second).
+- The **VM is off** when the app starts: press VM in the top bar (Add while it is off says so).
+- The **audio device** chosen in Audio Settings is remembered. If it is missing at launch (e.g. unplugged), the app
+  does not fall back to the computer's speakers: Audio Settings opens so you can choose one.
 - Globals live in the VM, as in `chuck`: they stay after Stop all, until the VM stops.
 - Controls appear in the order they are declared in the code.
 
@@ -70,7 +90,7 @@ Scripts using ChuGL (`GG.nextFrame() => now;`) run as they do in `chuck`. ChuGL 
 - ChuGL opens its window **once per run of the app**. Once its loop ends, it cannot start again.
   Therefore:
   - the close button (and Esc) **hides** the window and stops the ChuGL scripts; the next ChuGL script shows it again;
-  - **fullscreen from the script** (`GWindow.fullscreen()`): **Esc** or a click on ChucK Studio turns it into a normal window (the script keeps running); Esc in a normal window hides it; Stop all, or Remove of the last ChuGL script, returns it to normal size;
+  - **fullscreen from the script** (`GWindow.fullscreen()`): **Esc** or a click on Chudio turns it into a normal window (the script keeps running); Esc in a normal window hides it; Stop all, or Remove of the last ChuGL script, returns it to normal size;
   - **macOS fullscreen** (green button): **Esc** leaves it; the close button, Stop all and Remove of the last ChuGL script leave fullscreen first;
   - while ChuGL runs, the UI (meters, oscilloscope) keeps updating normally;
   - a hidden shred (`[chugl]`) always calls `GG.nextFrame()`. Without it, when no graphics script is running,
@@ -111,7 +131,7 @@ On Windows, Ctrl instead of ⌘.
 
 ```bash
 scripts/setup.sh      # cmake/ninja in .venv, ChucK 1.5.5.9, JUCE 9.0.6, Monaco 0.52.2
-scripts/build.sh      # → build/ChucKStudio_artefacts/Release/ChucK Studio.app
+scripts/build.sh      # → build/Chudio_artefacts/Release/Chudio.app
 scripts/test.sh       # engine tests without an audio device: ends with "failures: 0"
 scripts/run.sh        # opens the app (--dev: loads the project's web/ folder)
 ```
@@ -149,13 +169,13 @@ assets/             the app icon (logo.png) and the README logo
 - Replace is "remove + add" (new shred id), not miniAudicle's CK_MSG_REPLACE. It stops the tab's shred
   (and what it sporked) only if it still belongs to the same file: ChucK reuses ids from 1
   when no shred is left, so an old id may now belong to another script. In that case Replace becomes Add.
-- Not there yet: spectrum (FFT), MIDI/HID settings, VST plugins, controls for `global string` and arrays.
+- Not there yet: spectrum (FFT), MIDI/HID settings, VST plugins, controls for `global string` and associative arrays.
 
 ## Credits
 
-- [ChucK](https://chuck.stanford.edu) by the ChucK team (Stanford CCRMA / Princeton). ChucK Studio embeds ChucK 1.5.5.9.
-- ChucK Studio is an independent project, not an official ChucK app.
+- [ChucK](https://chuck.stanford.edu) by the ChucK team (Stanford CCRMA / Princeton). Chudio embeds ChucK 1.5.5.9.
+- Chudio is an independent project, not an official ChucK app.
 - [JUCE](https://juce.com) for audio and windows, [Monaco](https://microsoft.github.io/monaco-editor/) for the editor.
 - Built by Thanasis Epitideios with Claude (Anthropic) in Claude Code: the code was written by Claude,
   while the design, decisions and testing were done together.
-- Logo by Thanasis Epitideios.
+- Logo made with Google Gemini as a variation on the original ChucK logo.

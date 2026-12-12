@@ -1,4 +1,4 @@
-// A sawtooth wave through a filter. The globals become controls in ChucK Studio;
+// A sawtooth wave through a filter. The globals become controls in Chudio;
 // the comment sets the form/range (optional). Also runs in chuck / miniAudicle.
 global float cutoff;  1200 => cutoff;   // knob 100..8000
 global float reso;    3 => reso;        // knob 0.5..12
