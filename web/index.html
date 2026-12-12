@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ChucK Studio</title>
+<script>
+  // theme before the page is drawn (no white flash); the app sends the saved one afterwards
+  document.documentElement.dataset.theme = localStorage.getItem('ckstudio.theme') || 'dark';
+</script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header id="toolbar">
+    <div class="group">
+      <button id="btn-add" class="primary" data-i18n-title="tb.add.title"><span class="ic">＋</span><span class="lbl">Add</span></button>
+      <button id="btn-replace" data-i18n-title="tb.replace.title"><span class="ic">↻</span><span class="lbl">Replace</span></button>
+      <button id="btn-remove" data-i18n-title="tb.remove.title"><span class="ic">−</span><span class="lbl">Remove</span></button>
+      <button id="btn-stop" data-i18n-title="tb.stop.title"><span class="ic">■</span><span class="lbl">Stop all</span></button>
+    </div>
+    <div class="group">
+      <button id="btn-new" data-i18n-title="tb.new.title" data-i18n="tb.new"></button>
+      <button id="btn-open" data-i18n-title="tb.open.title" data-i18n="tb.open"></button>
+      <button id="btn-save" data-i18n-title="tb.save.title" data-i18n="tb.save"></button>
+    </div>
+    <div class="spacer"></div>
+    <button id="btn-vm" class="pill"><span class="dot"></span><span id="vm-label">VM</span></button>
+    <button id="btn-audio" data-i18n-title="tb.audio.title"><span class="ic">♪</span><span id="audio-text" data-i18n="tb.audio"></span></button>
+    <button id="btn-theme" data-i18n-title="tb.theme.title"><span class="ic">◐</span><span id="theme-text"></span></button>
+    <button id="btn-popout" data-i18n-title="tb.popout.title"><span class="ic">⧉</span><span class="lbl">Pop-out</span></button>
+  </header>
+
+  <main id="main">
+    <aside id="sidebar">
+      <div class="h" data-i18n="side.files"></div>
+      <div id="file-list"></div>
+      <div class="h">Shreds <span id="vm-time" class="muted" data-i18n-title="vm.time.title"></span></div>
+      <div id="shred-list"><div class="empty" data-i18n="side.noShreds"></div></div>
+      <div class="h" data-i18n="side.examples"></div>
+      <div id="example-list"></div>
+    </aside>
+
+    <section id="editor-area">
+      <div id="tabs"></div>
+      <div id="editor"></div>
+    </section>
+
+    <aside id="panel">
+      <div class="h"><span id="panel-title">Controls</span> <span class="muted">globals</span></div>
+      <div id="ptabs"></div>
+      <div id="popped-note"></div>
+      <div id="controls"></div>
+      <div class="h" data-i18n="panel.output"></div>
+      <div id="meters"><div class="meter"><div id="meter-l"></div></div><div class="meter"><div id="meter-r"></div></div></div>
+      <div class="h panel-only-show" data-i18n="panel.scope"></div>
+      <canvas id="scope-panel" class="scope panel-only-show" height="120"></canvas>
+    </aside>
+  </main>
+
+  <footer id="bottom">
+    <div id="console-wrap">
+      <div class="h"><span data-i18n="console"></span> <button id="btn-clear" class="link" data-i18n="console.clear"></button></div>
+      <pre id="console"></pre>
+    </div>
+    <div id="scope-wrap">
+      <div class="h" data-i18n="panel.scope"></div>
+      <canvas id="scope" class="scope"></canvas>
+    </div>
+  </footer>
+</div>
+<script src="vendor/monaco/vs/loader.js"></script>
+<script src="i18n.js"></script>
+<script src="chuck-lang.js"></script>
+<script src="controls.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

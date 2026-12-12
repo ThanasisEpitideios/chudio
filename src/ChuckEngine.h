@@ -1,0 +1,151 @@
+// ChuckEngine: a ChucK VM inside the app, with no dependency on JUCE.
+//
+// Threads:
+//   - process() is called from the audio thread (the VM runs there too).
+//   - everything else from the UI thread. Compiling with a deferred spork is
+//     thread-safe (the shred enters the VM at the next audio step).
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <map>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+class ChucK;
+
+class ChuckEngine
+{
+public:
+    struct ShredInfo
+    {
+        uint64_t id;
+        std::string name;
+        double seconds;     // how long it has been running
+    };
+
+    // a global variable of the VM (int, float or Event)
+    struct GlobalVar
+    {
+        std::string type;   // "int" | "float" | "Event"
+        std::string name;
+        double value = 0;
+        bool hasValue = false;   // has been read at least once
+    };
+
+    struct CompileResult
+    {
+        bool ok = false;
+        std::vector<uint64_t> shredIds;
+        std::string errors;  // whatever the compiler printed
+        bool replaced = false;   // (replace) the old shred was stopped
+    };
+
+    ChuckEngine();
+    ~ChuckEngine();
+
+    // starts the VM (once)
+    bool init (int sampleRate, int inChannels, int outChannels, const std::string& workingDir);
+    // stops the VM: all shreds and globals are lost (init() starts it again)
+    void shutdown();
+    bool isInit() const { return m_chuck != nullptr; }
+    int sampleRate() const { return m_sampleRate; }
+    int outChannels() const { return m_outCh; }
+    int inChannels() const { return m_inCh; }
+
+    // (audio thread) interleaved float buffers
+    void process (const float* in, float* out, int frames);
+
+    // (UI thread) shreds
+    CompileResult add (const std::string& code, const std::string& path, const std::string& args = "");
+    // ChucK reuses ids from 1 when no shred is left, so an old id may
+    // now belong to another script. replace/remove with a path stop the shred only if
+    // it comes from the same file; otherwise replace is a plain add.
+    // clearScene (ChuGL): stops the old shred first, clears the scene, then starts the new one
+    // (ChuGL objects stay in the scene when the shred that made them stops)
+    CompileResult replace (uint64_t shredId, const std::string& code, const std::string& path,
+                           const std::string& args = "", bool clearScene = false);
+    bool remove (uint64_t shredId, const std::string& path = "");
+    bool ownsShred (uint64_t shredId, const std::string& path);
+    std::string pathOf (uint64_t shredId);
+    // exitFullscreen (ChuGL): the graphics window returns to normal size
+    void removeAll (bool exitFullscreen = false);
+
+    // (UI thread) asks the VM for its status; the answer comes asynchronously
+    void requestStatus();
+    std::vector<ShredInfo> shreds();
+    double vmSeconds() const { return m_vmSeconds.load(); }
+
+    // (UI thread) new console text since the last call
+    std::string drainConsole();
+
+    // (UI thread) the last n samples (mono mix) for the oscilloscope
+    void readScope (float* dst, int n) const;
+    // (UI thread) peak per channel (L, R) since the last call
+    void readPeaks (float& left, float& right);
+
+    // (UI thread) globals: asks for the list and the values; the answers come asynchronously
+    void requestGlobals();
+    std::vector<GlobalVar> globals();
+    uint32_t globalsVersion() const { return m_globalsVersion.load(); }   // changes when the list changes
+    void setGlobal (const std::string& name, double value);              // int or float
+    void triggerEvent (const std::string& name);                         // broadcast
+
+    ChucK* chuck() { return m_chuck.get(); }
+
+    // (main thread) ChuGL: the chugin asks for its render loop to run on the main thread.
+    // runMainThreadHook() blocks until the ChuGL window closes.
+    bool hasMainThreadHook();
+    bool runMainThreadHook();
+    bool mainThreadHookRunning() const { return m_hookRunning.load(); }
+    // ChuGL's loop always waits for some shred to call GG.nextFrame(): if there is
+    // none, the main thread (and so the UI) freezes. A hidden shred ("keeper") always does it.
+    // It is not shown in the shred list, is not stopped by remove, and is kept by removeAll.
+    void startChuglKeeper();
+    void closeChuglWindow();
+    // from fullscreen to a normal window (Esc or a click on another window)
+    void chuglWindowed();
+    // removes from the ChuGL scene whatever the scripts added (the light and camera stay)
+    void clearChuglScene (bool exitFullscreen = false);
+    bool isKeeper (uint64_t shredId) const { return m_keeperOn && shredId == m_keeperId; }
+
+    // for ChucK's static callbacks
+    void appendConsole (const char* text);
+
+private:
+    static void statusCallback (const struct Chuck_Msg* msg);
+public:
+    // (VM thread) answers about globals; called by callbacks in the .cpp
+    void onGlobalsList (std::vector<GlobalVar> list);
+    void onGlobalValue (const char* name, double v);
+private:
+
+    std::unique_ptr<ChucK> m_chuck;
+    std::mutex m_lifeMutex;   // process() vs init()/shutdown()
+    int m_sampleRate = 48000, m_inCh = 0, m_outCh = 2;
+
+    std::mutex m_consoleMutex;
+    std::string m_console;
+
+    std::mutex m_statusMutex;
+    std::vector<ShredInfo> m_shreds;
+    struct ShredName { std::string name, path; std::chrono::steady_clock::time_point born; };
+    std::map<uint64_t, ShredName> m_names;   // shred id -> file (from add)
+    std::atomic<double> m_vmSeconds { 0 };
+
+    std::mutex m_globalsMutex;
+    std::vector<GlobalVar> m_globals;
+    std::atomic<uint32_t> m_globalsVersion { 0 };
+
+    static constexpr int kScopeSize = 8192;
+    std::vector<float> m_scope = std::vector<float> (kScopeSize, 0.f);
+    std::atomic<int> m_scopeWrite { 0 };
+    std::atomic<float> m_peakL { 0 }, m_peakR { 0 };
+    std::vector<float> m_silentIn;
+    std::atomic<bool> m_hookRunning { false };
+    bool m_keeperOn = false;
+    uint64_t m_keeperId = 0;
+};

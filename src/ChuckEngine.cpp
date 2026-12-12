@@ -1,0 +1,505 @@
+#include "ChuckEngine.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cctype>
+#include <cstdlib>
+#include <list>
+
+#include "chuck.h"
+#include "chuck_dl.h"
+#include "chuck_vm.h"
+#include "util_string.h"
+
+#include "chuck_globals.h"
+
+namespace
+{
+// ChucK's callbacks are plain function pointers without user data
+ChuckEngine* g_engine = nullptr;
+
+void consoleOut (const char* text)
+{
+    if (g_engine) g_engine->appendConsole (text);
+}
+
+void globalsListCb (const std::vector<Chuck_Globals_TypeValue>& list, void* data)
+{
+    auto* self = static_cast<ChuckEngine*> (data);
+    if (! self) return;
+    std::vector<ChuckEngine::GlobalVar> out;
+    for (auto& g : list)
+        if (g.type == "int" || g.type == "float" || g.type == "Event")
+            out.push_back ({ g.type, g.name, 0.0 });
+    self->onGlobalsList (std::move (out));
+}
+
+void floatCb (const char* name, t_CKFLOAT v) { if (g_engine) g_engine->onGlobalValue (name, (double) v); }
+void intCb (const char* name, t_CKINT v)     { if (g_engine) g_engine->onGlobalValue (name, (double) v); }
+
+std::list<std::string> paths (const char* s)
+{
+    std::list<std::string> raw, out;
+    parse_path_list (std::string (s), raw);
+    for (auto& p : raw) out.push_back (expand_filepath (p));
+    return out;
+}
+} // namespace
+
+ChuckEngine::ChuckEngine() = default;
+
+ChuckEngine::~ChuckEngine()
+{
+    shutdown();
+    if (g_engine == this) g_engine = nullptr;
+}
+
+bool ChuckEngine::init (int sampleRate, int inChannels, int outChannels, const std::string& workingDir)
+{
+    if (m_chuck) return true;
+    g_engine = this;
+    m_sampleRate = sampleRate;
+    m_inCh = inChannels;
+    m_outCh = outChannels;
+
+    // the VM is set up completely here and then "handed over" to the audio thread
+    auto ck = std::make_unique<ChucK>();
+    ck->setParam (CHUCK_PARAM_SAMPLE_RATE, sampleRate);
+    ck->setParam (CHUCK_PARAM_INPUT_CHANNELS, inChannels);
+    ck->setParam (CHUCK_PARAM_OUTPUT_CHANNELS, outChannels);
+    ck->setParam (CHUCK_PARAM_VM_HALT, (t_CKINT) FALSE);
+    ck->setParam (CHUCK_PARAM_IS_REALTIME_AUDIO_HINT, (t_CKINT) TRUE);
+    ck->setParam (CHUCK_PARAM_TTY_COLOR, (t_CKINT) FALSE);
+    ck->setParam (CHUCK_PARAM_WORKING_DIRECTORY, workingDir);
+    ck->setParam (CHUCK_PARAM_CHUGIN_ENABLE, (t_CKINT) TRUE);
+    // same folders as the command-line chuck
+    ck->setParam (CHUCK_PARAM_IMPORT_PATH_SYSTEM, paths (g_default_path_system));
+    ck->setParam (CHUCK_PARAM_IMPORT_PATH_PACKAGES, paths (g_default_path_packages));
+    ck->setParam (CHUCK_PARAM_IMPORT_PATH_USER, paths (g_default_path_user));
+
+    ChucK::setStdoutCallback (consoleOut);
+    ChucK::setStderrCallback (consoleOut);
+
+    if (! ck->init()) return false;
+    ck->setChoutCallback (consoleOut);
+    ck->setCherrCallback (consoleOut);
+    ck->start();
+
+    m_silentIn.assign ((size_t) std::max (1, inChannels) * 4096, 0.f);
+    {
+        std::lock_guard<std::mutex> lock (m_lifeMutex);
+        m_chuck = std::move (ck);
+    }
+    return true;
+}
+
+void ChuckEngine::shutdown()
+{
+    std::unique_ptr<ChucK> old;
+    {
+        // waits for the current audio block to finish
+        std::lock_guard<std::mutex> lock (m_lifeMutex);
+        old = std::move (m_chuck);
+        m_keeperOn = false;
+    }
+    old.reset();
+    {
+        std::lock_guard<std::mutex> lock (m_statusMutex);
+        m_shreds.clear();
+        m_names.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock (m_globalsMutex);
+        m_globals.clear();
+    }
+    m_globalsVersion++;
+    m_vmSeconds.store (0);
+}
+
+void ChuckEngine::process (const float* in, float* out, int frames)
+{
+    // if the UI thread is stopping/starting the VM right now, output silence
+    std::unique_lock<std::mutex> life (m_lifeMutex, std::try_to_lock);
+    if (! life.owns_lock() || ! m_chuck)
+    {
+        std::fill (out, out + (size_t) frames * m_outCh, 0.f);
+        return;
+    }
+    if (! in && m_inCh > 0)
+    {
+        if (m_silentIn.size() < (size_t) frames * m_inCh) m_silentIn.assign ((size_t) frames * m_inCh, 0.f);
+        in = m_silentIn.data();
+    }
+    m_chuck->run (in, out, frames);
+
+    // oscilloscope (mono mix) and peaks
+    float pl = 0, pr = 0;
+    int w = m_scopeWrite.load (std::memory_order_relaxed);
+    for (int i = 0; i < frames; ++i)
+    {
+        float l = out[(size_t) i * m_outCh];
+        float r = m_outCh > 1 ? out[(size_t) i * m_outCh + 1] : l;
+        pl = std::max (pl, std::fabs (l));
+        pr = std::max (pr, std::fabs (r));
+        m_scope[(size_t) w] = 0.5f * (l + r);
+        w = (w + 1) % kScopeSize;
+    }
+    m_scopeWrite.store (w, std::memory_order_release);
+    if (pl > m_peakL.load (std::memory_order_relaxed)) m_peakL.store (pl, std::memory_order_relaxed);
+    if (pr > m_peakR.load (std::memory_order_relaxed)) m_peakR.store (pr, std::memory_order_relaxed);
+}
+
+ChuckEngine::CompileResult ChuckEngine::add (const std::string& code, const std::string& path, const std::string& args)
+{
+    CompileResult r;
+    if (! m_chuck) { r.errors = "VM not running"; return r; }
+
+    // whatever the compiler prints goes to the console; we also keep a copy for errors
+    size_t before;
+    {
+        std::lock_guard<std::mutex> lock (m_consoleMutex);
+        before = m_console.size();
+    }
+    std::vector<t_CKUINT> ids;
+    r.ok = m_chuck->compileCode (code, args, 1, FALSE, &ids, path);
+    std::string name = path.empty() ? std::string ("untitled") : path.substr (path.find_last_of ("/\\") + 1);
+    for (auto id : ids)
+    {
+        r.shredIds.push_back ((uint64_t) id);
+        std::lock_guard<std::mutex> lock (m_statusMutex);
+        m_names[(uint64_t) id] = { name, path, std::chrono::steady_clock::now() };
+    }
+    {
+        std::lock_guard<std::mutex> lock (m_consoleMutex);
+        if (m_console.size() > before)
+        {
+            // the compiler says "<compiled.code>": put in the file name
+            static const std::string anon = "<compiled.code>";
+            for (size_t pos; (pos = m_console.find (anon, before)) != std::string::npos;)
+                m_console.replace (pos, anon.size(), name);
+            r.errors = m_console.substr (before);
+        }
+    }
+    return r;
+}
+
+ChuckEngine::CompileResult ChuckEngine::replace (uint64_t shredId, const std::string& code,
+                                                 const std::string& path, const std::string& args,
+                                                 bool clearScene)
+{
+    // does the shred still belong to this file? (checked before add, which may reuse the same id)
+    bool owned = ownsShred (shredId, path);
+    if (clearScene && owned && m_chuck)
+    {
+        // compile only first (no spork): if it fails, the old shred keeps running
+        CompileResult r;
+        size_t before;
+        {
+            std::lock_guard<std::mutex> lock (m_consoleMutex);
+            before = m_console.size();
+        }
+        if (! m_chuck->compileCode (code, args, 0, FALSE, nullptr, path))
+        {
+            std::lock_guard<std::mutex> lock (m_consoleMutex);
+            static const std::string anon = "<compiled.code>";
+            std::string name = path.substr (path.find_last_of ("/\\") + 1);
+            for (size_t pos; (pos = m_console.find (anon, before)) != std::string::npos;)
+                m_console.replace (pos, anon.size(), name);
+            r.errors = m_console.substr (before);
+            return r;
+        }
+        // VM messages run in order: remove, clear, new shred
+        remove (shredId);
+        clearChuglScene();
+        r = add (code, path, args);
+        r.replaced = r.ok;
+        return r;
+    }
+    // compile first: if it fails, the old shred keeps running
+    CompileResult r = add (code, path, args);
+    if (r.ok && owned && std::find (r.shredIds.begin(), r.shredIds.end(), shredId) == r.shredIds.end())
+    {
+        remove (shredId);
+        r.replaced = true;
+    }
+    return r;
+}
+
+std::string ChuckEngine::pathOf (uint64_t shredId)
+{
+    std::lock_guard<std::mutex> lock (m_statusMutex);
+    auto it = m_names.find (shredId);
+    return it != m_names.end() ? it->second.path : std::string();
+}
+
+bool ChuckEngine::ownsShred (uint64_t shredId, const std::string& path)
+{
+    std::lock_guard<std::mutex> lock (m_statusMutex);
+    auto it = m_names.find (shredId);
+    return it != m_names.end() && it->second.path == path;
+}
+
+bool ChuckEngine::remove (uint64_t shredId, const std::string& path)
+{
+    if (! m_chuck || isKeeper (shredId)) return false;
+    if (! path.empty() && ! ownsShred (shredId, path)) return false;
+    auto* msg = new Chuck_Msg;   // the VM deletes it
+    msg->type = CK_MSG_REMOVE;
+    msg->param = (t_CKUINT) shredId;
+    m_chuck->vm()->queue_msg (msg);
+    return true;
+}
+
+// removes from the scene everything that is not the initial light or the camera
+static const char* kClearScene =
+    "GG.scene() @=> GScene scene;\n"
+    "for (scene.numChildren() - 1 => int j; j >= 0; j--)\n"
+    "{\n"
+    "    scene.child(j) @=> GGen c;\n"
+    "    if (c != scene.light() && c != GG.camera()) c.detachParent();\n"
+    "}\n";
+
+static const char* kWindowed = "GWindow.windowed();\n";
+
+void ChuckEngine::removeAll (bool exitFullscreen)
+{
+    // (asynchronous; ids start again from 1 and add() rewrites m_names)
+    if (! m_chuck) return;
+    if (! m_keeperOn) { m_chuck->removeAllShreds(); return; }
+    // with ChuGL: everything except the keeper (if the last graphics shred stops, ChuGL
+    // closes its window and never reopens it). From the highest id, so that children
+    // (spork) stop before their parents. The same shred also clears the scene
+    // (a second helper shred would be stopped by the remove as well).
+    add ("Machine.shreds() @=> int ids[];\n"
+         "for (ids.size() - 1 => int i; i >= 0; i--)\n"
+         "    if (ids[i] != " + std::to_string (m_keeperId) + " && ids[i] != me.id()) Machine.remove(ids[i]);\n"
+         + std::string (kClearScene) + (exitFullscreen ? kWindowed : ""),
+         "[chugl]");
+}
+
+void ChuckEngine::clearChuglScene (bool exitFullscreen)
+{
+    if (! m_chuck || ! m_keeperOn) return;
+    add (std::string (kClearScene) + (exitFullscreen ? kWindowed : ""), "[chugl]");
+}
+
+void ChuckEngine::chuglWindowed()
+{
+    if (m_chuck && m_keeperOn) add (kWindowed, "[chugl]");
+}
+
+void ChuckEngine::closeChuglWindow()
+{
+    // ends ChuGL's loop (for Quit)
+    if (m_chuck) add ("GWindow.closeable(true);\nGWindow.close();\n", "[chugl]");
+}
+
+void ChuckEngine::startChuglKeeper()
+{
+    if (m_keeperOn || ! m_chuck) return;
+    // closeable(false): Esc and the close button do not end the loop (which cannot restart)
+    auto r = add ("GWindow.closeable(false);\nwhile (true) GG.nextFrame() => now;\n", "[chugl]");
+    if (r.ok && ! r.shredIds.empty())
+    {
+        m_keeperId = r.shredIds.front();
+        m_keeperOn = true;
+    }
+}
+
+void ChuckEngine::requestStatus()
+{
+    if (! m_chuck) return;
+    auto* msg = new Chuck_Msg;
+    msg->type = CK_MSG_STATUS;
+    msg->status = new Chuck_VM_Status();
+    msg->reply_cb = statusCallback;
+    m_chuck->vm()->queue_msg (msg);
+}
+
+// (audio thread) the VM's answer
+void ChuckEngine::statusCallback (const Chuck_Msg* msg)
+{
+    ChuckEngine* self = g_engine;
+    Chuck_VM_Status* status = msg->status;
+    if (self && status)
+    {
+        std::vector<ShredInfo> list;
+        std::vector<uint64_t> live;
+        double sr = status->srate > 0 ? (double) status->srate : 48000.0;
+        for (auto* s : status->list)
+        {
+            list.push_back ({ (uint64_t) s->xid, s->name, (status->now_system - s->start) / sr });
+            live.push_back ((uint64_t) s->xid);
+        }
+        self->m_vmSeconds.store (status->now_system / sr);
+        {
+            std::lock_guard<std::mutex> lock (self->m_statusMutex);
+            for (auto& sh : list)
+            {
+                auto it = self->m_names.find (sh.id);
+                if (it != self->m_names.end()) sh.name = it->second.name;
+            }
+            // forget names of shreds that ended (not ones just added: the VM may not have seen them yet)
+            auto old = std::chrono::steady_clock::now() - std::chrono::seconds (2);
+            for (auto it = self->m_names.begin(); it != self->m_names.end();)
+                it = (it->second.born < old && std::find (live.begin(), live.end(), it->first) == live.end())
+                         ? self->m_names.erase (it) : std::next (it);
+            self->m_shreds = std::move (list);
+        }
+    }
+    CK_SAFE_DELETE (status);
+    delete const_cast<Chuck_Msg*> (msg);
+}
+
+std::vector<ChuckEngine::ShredInfo> ChuckEngine::shreds()
+{
+    std::lock_guard<std::mutex> lock (m_statusMutex);
+    std::vector<ShredInfo> list;
+    for (auto& s : m_shreds)
+        if (! isKeeper (s.id) && s.name != "[chugl]") list.push_back (s);   // ChuGL's helpers
+    return list;
+}
+
+void ChuckEngine::appendConsole (const char* text)
+{
+    if (! text) return;
+    std::string t (text);
+    // runtime messages say "shred[id=3:<compiled.code>]": put in the file name
+    static const std::string anon = "<compiled.code>";
+    if (t.find (anon) != std::string::npos)
+    {
+        std::lock_guard<std::mutex> lock (m_statusMutex);
+        for (size_t pos = 0; (pos = t.find (anon, pos)) != std::string::npos;)
+        {
+            // the shred number just before: "id=3:<compiled.code>" or "shred: 3 (<compiled.code>)"
+            size_t end = pos;
+            if (end >= 1 && t[end - 1] == ':') end -= 1;
+            else if (end >= 2 && t.compare (end - 2, 2, " (") == 0) end -= 2;
+            size_t start = end;
+            while (start > 0 && std::isdigit ((unsigned char) t[start - 1])) --start;
+            std::string name = "untitled";
+            if (end != pos && start < end)
+            {
+                auto it = m_names.find (std::strtoull (t.c_str() + start, nullptr, 10));
+                if (it != m_names.end()) name = it->second.name;
+            }
+            else
+            {
+                pos += anon.size();   // something else (e.g. a compile error): add() handles it
+                continue;
+            }
+            t.replace (pos, anon.size(), name);
+            pos += name.size();
+        }
+    }
+    std::lock_guard<std::mutex> lock (m_consoleMutex);
+    m_console += t;
+    if (m_console.size() > 1 << 20) m_console.erase (0, m_console.size() - (1 << 19));
+}
+
+std::string ChuckEngine::drainConsole()
+{
+    std::lock_guard<std::mutex> lock (m_consoleMutex);
+    std::string s;
+    s.swap (m_console);
+    return s;
+}
+
+void ChuckEngine::readScope (float* dst, int n) const
+{
+    n = std::min (n, kScopeSize);
+    int w = m_scopeWrite.load (std::memory_order_acquire);
+    int start = (w - n + kScopeSize) % kScopeSize;
+    for (int i = 0; i < n; ++i) dst[i] = m_scope[(size_t) ((start + i) % kScopeSize)];
+}
+
+void ChuckEngine::readPeaks (float& left, float& right)
+{
+    left = m_peakL.exchange (0.f);
+    right = m_peakR.exchange (0.f);
+}
+
+//-----------------------------------------------------------------------------
+// globals
+//-----------------------------------------------------------------------------
+void ChuckEngine::requestGlobals()
+{
+    if (! m_chuck) return;
+    auto* gm = m_chuck->globals();
+    gm->getAllGlobalVariables (globalsListCb, this);
+    std::lock_guard<std::mutex> lock (m_globalsMutex);
+    for (auto& g : m_globals)
+    {
+        if (g.type == "float")    gm->getGlobalFloat (g.name.c_str(), floatCb);
+        else if (g.type == "int") gm->getGlobalInt (g.name.c_str(), intCb);
+    }
+}
+
+void ChuckEngine::onGlobalsList (std::vector<GlobalVar> list)
+{
+    std::lock_guard<std::mutex> lock (m_globalsMutex);
+    bool changed = list.size() != m_globals.size();
+    for (auto& g : list)
+    {
+        auto it = std::find_if (m_globals.begin(), m_globals.end(),
+                                [&] (const GlobalVar& o) { return o.name == g.name && o.type == g.type; });
+        if (it == m_globals.end()) changed = true;
+        else { g.value = it->value; g.hasValue = it->hasValue; }   // keep the last known value
+    }
+    if (changed)
+    {
+        // the values of new globals are read at the next requestGlobals()
+        // (ChucK's request queue is filled only from the UI thread)
+        m_globals = std::move (list);
+        m_globalsVersion++;
+    }
+}
+
+void ChuckEngine::onGlobalValue (const char* name, double v)
+{
+    std::lock_guard<std::mutex> lock (m_globalsMutex);
+    for (auto& g : m_globals)
+        if (g.name == name && g.type != "Event") { g.value = v; g.hasValue = true; }
+}
+
+std::vector<ChuckEngine::GlobalVar> ChuckEngine::globals()
+{
+    std::lock_guard<std::mutex> lock (m_globalsMutex);
+    return m_globals;
+}
+
+void ChuckEngine::setGlobal (const std::string& name, double value)
+{
+    if (! m_chuck) return;
+    std::string type;
+    {
+        std::lock_guard<std::mutex> lock (m_globalsMutex);
+        for (auto& g : m_globals)
+            if (g.name == name) { type = g.type; g.value = type == "int" ? std::round (value) : value; }
+    }
+    if (type == "float")    m_chuck->globals()->setGlobalFloat (name.c_str(), value);
+    else if (type == "int") m_chuck->globals()->setGlobalInt (name.c_str(), (t_CKINT) std::llround (value));
+}
+
+void ChuckEngine::triggerEvent (const std::string& name)
+{
+    if (m_chuck) m_chuck->globals()->broadcastGlobalEvent (name.c_str());
+}
+
+//==============================================================================
+// ChuGL (main thread hook)
+//==============================================================================
+bool ChuckEngine::hasMainThreadHook()
+{
+    return m_chuck != nullptr && m_chuck->getMainThreadHook() != nullptr;
+}
+
+bool ChuckEngine::runMainThreadHook()
+{
+    if (! hasMainThreadHook() || m_hookRunning) return false;
+    Chuck_DL_MainThreadHook* hook = m_chuck->getMainThreadHook();
+    m_hookRunning = true;
+    hook->m_hook (hook->m_bindle);   // blocks while the window is open
+    m_hookRunning = false;
+    return true;
+}

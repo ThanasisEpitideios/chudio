@@ -1,0 +1,8 @@
+deps/
+build/
+.venv/
+web/vendor/
+.DS_Store
+.tools/
+assets/source/
+CLAUDE.md

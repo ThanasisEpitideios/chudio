@@ -1,0 +1,334 @@
+// Engine tests without an audio device: we run the VM by hand.
+// Ends with "failures: N" (like the project's .ck tests).
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "ChuckEngine.h"
+
+static int failures = 0;
+static void check (const char* label, bool ok, const std::string& info = "")
+{
+    if (! ok) failures++;
+    std::printf ("%s %s %s\n", ok ? "OK  " : "FAIL", label, info.c_str());
+}
+
+static const int SR = 48000, BLOCK = 256;
+
+// runs for `seconds` seconds, returns the output peak
+static float runFor (ChuckEngine& e, double seconds)
+{
+    std::vector<float> out (BLOCK * 2);
+    float peak = 0;
+    int blocks = std::max (1, (int) (seconds * SR / BLOCK));
+    for (int b = 0; b < blocks; ++b)
+    {
+        e.process (nullptr, out.data(), BLOCK);
+        for (float s : out) peak = std::fmax (peak, std::fabs (s));
+    }
+    return peak;
+}
+
+static void statusRound (ChuckEngine& e)
+{
+    e.requestStatus();
+    runFor (e, 0.01);
+}
+
+// two rounds: the globals list, then their values (as the app's timer does)
+static std::vector<ChuckEngine::GlobalVar> pollGlobals (ChuckEngine& e)
+{
+    for (int i = 0; i < 2; ++i) { e.requestGlobals(); runFor (e, 0.01); }
+    return e.globals();
+}
+
+static const ChuckEngine::GlobalVar* find (const std::vector<ChuckEngine::GlobalVar>& v, const std::string& name)
+{
+    for (auto& g : v) if (g.name == name) return &g;
+    return nullptr;
+}
+
+int main (int argc, char** argv)
+{
+    ChuckEngine e;
+    check ("init", e.init (SR, 0, 2, "."));
+
+    // ---- 1. globals: float -> amplitude, int -> on/off, Event -> bang ----
+    const char* code1 = R"(
+        global float gain;  0.5 => gain;
+        global int on;      1 => on;
+        global Event hit;
+        SinOsc s => dac;
+        fun void listen() { while (true) { hit => now; <<< "hit!", "" >>>; } }
+        spork ~ listen();
+        <<< "hello from shred", "" >>>;
+        while (true) { (on ? gain : 0.0) => s.gain; 1::ms => now; }
+    )";
+    auto r1 = e.add (code1, "/tmp/test1.ck");
+    check ("compile ok", r1.ok, r1.errors);
+    check ("one shred id", r1.shredIds.size() == 1);
+    float peak = runFor (e, 0.2);
+    check ("sound at gain 0.5", std::fabs (peak - 0.5f) < 0.02f, std::to_string (peak));
+
+    auto gl = pollGlobals (e);
+    check ("three globals", gl.size() == 3, std::to_string (gl.size()));
+    auto* g = find (gl, "gain");
+    auto* on = find (gl, "on");
+    auto* hit = find (gl, "hit");
+    check ("gain is float = 0.5", g && g->type == "float" && g->hasValue && std::fabs (g->value - 0.5) < 1e-9,
+           g ? g->type + " " + std::to_string (g->value) : "missing");
+    check ("on is int = 1", on && on->type == "int" && on->hasValue && on->value == 1);
+    check ("hit is Event", hit && hit->type == "Event");
+
+    e.setGlobal ("gain", 0.1);
+    runFor (e, 0.05);
+    peak = runFor (e, 0.2);
+    check ("gain from UI -> 0.1", std::fabs (peak - 0.1f) < 0.01f, std::to_string (peak));
+    gl = pollGlobals (e);
+    check ("read back 0.1", find (gl, "gain") && std::fabs (find (gl, "gain")->value - 0.1) < 1e-6);
+
+    e.setGlobal ("on", 0);
+    runFor (e, 0.05);
+    peak = runFor (e, 0.1);
+    check ("int toggle off -> silence", peak < 1e-6f, std::to_string (peak));
+    e.setGlobal ("on", 1);
+    runFor (e, 0.05);
+
+    e.drainConsole();
+    e.triggerEvent ("hit");
+    runFor (e, 0.05);
+    std::string con = e.drainConsole();
+    check ("event broadcast reaches shred", con.find ("hit!") != std::string::npos, con);
+
+    // the code changes the value: the UI sees it
+    auto rSet = e.add ("global float gain; 0.25 => gain;", "/tmp/set.ck");
+    check ("second file shares the global", rSet.ok, rSet.errors);
+    runFor (e, 0.05);
+    gl = pollGlobals (e);
+    check ("value set from code is read", find (gl, "gain") && std::fabs (find (gl, "gain")->value - 0.25) < 1e-6);
+    peak = runFor (e, 0.2);
+    check ("sound follows code value 0.25", std::fabs (peak - 0.25f) < 0.02f, std::to_string (peak));
+
+    // ---- 2. compile error ----
+    e.drainConsole();
+    auto bad = e.add ("SinOsc s => dac\n1::second => now;", "bad.ck");
+    check ("bad code fails", ! bad.ok);
+    check ("error text has file name and line", bad.errors.find ("bad.ck:2:") != std::string::npos, bad.errors);
+    e.drainConsole();
+
+    // runtime exception: the message shows the file name, not <compiled.code>
+    auto neg = e.add ("SinOsc s => LPF f => blackhole; 1::ms => now; -100 => f.freq; 1::second => now;", "neg.ck");
+    check ("exception script compiles", neg.ok, neg.errors);
+    runFor (e, 0.05);
+    con = e.drainConsole();
+    std::string want = "id=" + std::to_string (neg.shredIds.empty() ? 0 : neg.shredIds[0]) + ":neg.ck]";
+    check ("exception names the file", con.find (want) != std::string::npos && con.find ("<compiled.code>") == std::string::npos, con);
+
+    // ---- 3. status and replace ----
+    statusRound (e);
+    auto sh = e.shreds();
+    check ("status: 2 shreds (main + sporked listen)", sh.size() == 2, std::to_string (sh.size()));
+    check ("shred named after file", ! sh.empty() && sh[0].name == "test1.ck", sh.empty() ? "" : sh[0].name);
+    check ("shred time > 0", ! sh.empty() && sh[0].seconds > 0.3);
+
+    const char* code2 = R"(
+        global float level; 0.25 => level;
+        SinOsc s => dac;
+        while (true) { level => s.gain; 1::ms => now; }
+    )";
+    auto r2 = e.replace (r1.shredIds[0], code2, "/tmp/test1.ck");
+    check ("replace ok", r2.ok && r2.shredIds.size() == 1 && r2.shredIds[0] != r1.shredIds[0]);
+    runFor (e, 0.05);
+    peak = runFor (e, 0.2);
+    check ("replaced shred sounds 0.25", std::fabs (peak - 0.25f) < 0.02f, std::to_string (peak));
+    gl = pollGlobals (e);
+    check ("new global appears", find (gl, "level") != nullptr);
+
+    auto r3 = e.replace (r2.shredIds[0], "this is not chuck", "/tmp/test1.ck");
+    check ("bad replace fails", ! r3.ok);
+    statusRound (e);
+    check ("old shred still running", e.shreds().size() == 1);
+    e.drainConsole();
+
+    // ---- 4. remove all: globals stay in the VM (as in chuck) ----
+    e.removeAll();
+    runFor (e, 0.02);
+    statusRound (e);
+    check ("no shreds", e.shreds().empty());
+    peak = runFor (e, 0.1);
+    check ("silence", peak < 1e-6f, std::to_string (peak));
+    check ("globals persist in VM", find (pollGlobals (e), "level") != nullptr);
+
+    // ---- 4b. replace without waiting for the shred list, and reused ids ----
+    {
+        const char* tone = "SinOsc s => dac; 0.1 => s.gain; while (true) 1::ms => now;";
+        auto count = [&] (const std::string& name) {
+            statusRound (e);
+            int n = 0;
+            for (auto& s : e.shreds()) if (s.name == name) ++n;
+            return n;
+        };
+        // two replaces in a row, right after add (the VM has not run yet)
+        auto a = e.add (tone, "/tmp/rep.ck");
+        auto b = e.replace (a.shredIds[0], tone, "/tmp/rep.ck");
+        auto c = e.replace (b.shredIds[0], tone, "/tmp/rep.ck");
+        check ("fast replace reports replaced", b.replaced && c.replaced);
+        runFor (e, 0.05);
+        check ("fast replace leaves one shred", count ("rep.ck") == 1, std::to_string (count ("rep.ck")));
+
+        // ChucK reuses ids from 1 when no shred is left
+        e.removeAll();
+        runFor (e, 0.05);
+        auto old = e.add (tone, "/tmp/rep.ck");   // rep.ck's tab keeps this id
+        runFor (e, 0.05);
+        e.removeAll();                            // Stop all
+        runFor (e, 0.05);
+        auto x = e.add (tone, "/tmp/other.ck");   // another script gets the same id
+        runFor (e, 0.05);
+        bool reused = ! x.shredIds.empty() && x.shredIds[0] == old.shredIds[0];
+        check ("ChucK reuses the shred id (premise)", reused,
+               std::to_string (x.shredIds.empty() ? 0 : x.shredIds[0]) + " vs " + std::to_string (old.shredIds[0]));
+        // replace from rep.ck's tab with the old id: must not stop other.ck
+        auto y = e.replace (old.shredIds[0], tone, "/tmp/rep.ck");
+        runFor (e, 0.05);
+        check ("stale id: replace becomes add", y.ok && ! y.replaced);
+        check ("stale id: other script keeps running", count ("other.ck") == 1);
+        check ("stale id: rep.ck runs", count ("rep.ck") == 1);
+        check ("remove with wrong file refused", ! e.remove (x.shredIds[0], "/tmp/rep.ck"));
+        check ("remove with right file", e.remove (x.shredIds[0], "/tmp/other.ck"));
+        runFor (e, 0.05);
+        check ("other.ck removed", count ("other.ck") == 0);
+        e.removeAll();
+        runFor (e, 0.05);
+        e.drainConsole();
+    }
+
+    // ---- 4c. ChuGL keeper: a hidden shred that keeps the render loop alive ----
+    {
+        auto probe = [&] {
+            e.drainConsole();
+            e.add ("chout <= \"shreds=\" <= Machine.shreds().size() <= IO.newline();", "probe.ck");
+            runFor (e, 0.05);
+            return e.drainConsole();
+        };
+        e.startChuglKeeper();
+        runFor (e, 0.05);
+        statusRound (e);
+        bool haveChugl = false;
+        for (auto id : { 1, 2, 3, 4, 5 }) haveChugl = haveChugl || e.isKeeper ((uint64_t) id);
+        if (! haveChugl)
+            std::printf ("SKIP ChuGL keeper (ChuGL not installed?)\n");
+        else
+        {
+            check ("keeper hidden from shred list", e.shreds().empty(), std::to_string (e.shreds().size()));
+            std::string c = probe();
+            check ("keeper runs in the VM", c.find ("shreds=2") != std::string::npos, c);
+            uint64_t kid = 0;
+            for (uint64_t id = 1; id < 10; ++id) if (e.isKeeper (id)) kid = id;
+            check ("remove refuses the keeper", ! e.remove (kid));
+            auto other = e.add ("fun void w() { 1::day => now; } spork ~ w(); 1::day => now;", "other.ck");
+            runFor (e, 0.05);
+            e.removeAll();
+            runFor (e, 0.05);
+            c = probe();
+            check ("remove all keeps only the keeper", c.find ("shreds=2") != std::string::npos, c);
+            check ("remove all printed no errors", c.find ("cannot") == std::string::npos && c.find ("rror") == std::string::npos, c);
+
+            // ChuGL objects stay in the scene when their shred stops
+            auto scene = [&] {
+                e.drainConsole();
+                e.add ("chout <= \"children=\" <= GG.scene().numChildren() <= IO.newline();", "probe.ck");
+                runFor (e, 0.05);
+                return e.drainConsole();
+            };
+            const char* cube = "GCube c --> GG.scene(); 1::day => now;";
+            auto g = e.add (cube, "/tmp/cube.ck");
+            runFor (e, 0.05);
+            c = scene();
+            check ("cube in scene (light + camera + cube)", c.find ("children=3") != std::string::npos, c);
+            auto g2 = e.replace (g.shredIds[0], cube, "/tmp/cube.ck", "", true);
+            runFor (e, 0.05);
+            c = scene();
+            check ("replace with clearScene: one cube", g2.ok && g2.replaced && c.find ("children=3") != std::string::npos, c);
+            auto bad = e.replace (g2.shredIds[0], "GCube c --> ;", "/tmp/cube.ck", "", true);
+            runFor (e, 0.05);
+            c = scene();
+            check ("bad replace keeps the old cube", ! bad.ok && c.find ("children=3") != std::string::npos, c);
+            check ("bad replace error names the file", bad.errors.find ("cube.ck") != std::string::npos, bad.errors);
+            e.add (cube, "/tmp/cube2.ck");
+            runFor (e, 0.05);
+            e.removeAll();
+            runFor (e, 0.05);
+            c = scene();
+            check ("remove all clears the scene", c.find ("children=2") != std::string::npos, c);
+            g2 = e.add (cube, "/tmp/cube.ck");
+            runFor (e, 0.05);
+            e.remove (g2.shredIds[0]);
+            e.clearChuglScene();
+            runFor (e, 0.05);
+            c = scene();
+            check ("clear scene keeps light + camera", c.find ("children=2") != std::string::npos, c);
+            e.removeAll();
+            runFor (e, 0.05);
+        }
+        e.drainConsole();
+    }
+
+    // ---- 5. scope ----
+    e.add ("SinOsc s => dac; 0.5 => s.gain; 1::day => now;", "scope.ck");
+    runFor (e, 0.1);
+    float sc[512];
+    e.readScope (sc, 512);
+    float m = 0;
+    for (float v : sc) m = std::fmax (m, std::fabs (v));
+    check ("scope sees signal", std::fabs (m - 0.5f) < 0.02f, std::to_string (m));
+    float l, r;
+    e.readPeaks (l, r);
+    check ("peaks", l > 0.45f && r > 0.45f);
+
+    // ---- 5b. VM stop / start ----
+    e.shutdown();
+    check ("vm stopped", ! e.isInit());
+    peak = runFor (e, 0.05);
+    check ("stopped vm is silent", peak == 0.f, std::to_string (peak));
+    check ("no globals after stop", e.globals().empty());
+    check ("add fails while stopped", ! e.add ("1::second => now;", "x.ck").ok);
+    check ("restart at 44100", e.init (44100, 0, 2, "."));
+    check ("new rate", e.sampleRate() == 44100);
+    auto rr = e.add ("SinOsc s => dac; 0.3 => s.gain; 1::day => now;", "again.ck");
+    check ("compile after restart", rr.ok, rr.errors);
+    peak = runFor (e, 0.1);
+    check ("sound after restart", std::fabs (peak - 0.3f) < 0.02f, std::to_string (peak));
+    check ("old globals gone after restart", find (pollGlobals (e), "level") == nullptr);
+    statusRound (e);
+    check ("vm time restarted", e.vmSeconds() < 1.0, std::to_string (e.vmSeconds()));
+
+    // ---- 6. the examples (folder as argv[1]): compile, audio, globals ----
+    if (argc > 1)
+    {
+        for (auto& entry : std::filesystem::directory_iterator (argv[1]))
+        {
+            if (entry.path().extension() != ".ck") continue;
+            e.removeAll();
+            runFor (e, 0.02);
+            e.drainConsole();
+            std::ifstream in (entry.path());
+            std::stringstream ss; ss << in.rdbuf();
+            auto name = entry.path().filename().string();
+            auto res = e.add (ss.str(), entry.path().string());
+            check (("example compiles: " + name).c_str(), res.ok, res.errors);
+            float pk = runFor (e, 2.0);
+            check (("example sounds: " + name).c_str(), pk > 0.01f && pk < 1.5f, std::to_string (pk));
+            size_t declared = 0;
+            for (size_t p = 0; (p = ss.str().find ("global ", p)) != std::string::npos; ++p) declared++;
+            check (("example has globals: " + name).c_str(), declared > 0 && pollGlobals (e).size() >= 1);
+        }
+    }
+
+    std::printf ("failures: %d\n", failures);
+    return failures == 0 ? 0 : 1;
+}
