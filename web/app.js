@@ -18,7 +18,11 @@ const juce = window.__JUCE__ && window.__JUCE__.backend ? window.__JUCE__.backen
 const bridge = juce || makeMockBackend();
 const emit = (id, payload) => bridge.emitEvent(id, payload || {});
 // JavaScript errors show in the app's console (the WebView has none of its own)
-window.addEventListener('error', (e) => emit('jsError', { text: `${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})` }));
+window.addEventListener('error', (e) => {
+  // a harmless browser notice (WebView2 reports it while the layout settles), not an error
+  if (/ResizeObserver loop/.test(e.message || '')) return;
+  emit('jsError', { text: `${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})` });
+});
 window.addEventListener('unhandledrejection', (e) => {
   const r = e.reason;
   if (r && r.name === 'Canceled') return;   // Monaco does this all the time, it is not an error
@@ -609,7 +613,8 @@ on('menu', (p) => {
 
 window.addEventListener('keydown', (e) => {
   if (panelView || !(e.metaKey || e.ctrlKey)) return;
-  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  // letters by physical key: with a Greek layout Ctrl+S arrives as 'σ'
+  const k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const cmd = { Enter: e.shiftKey ? 'replace' : 'add', '\\': 'replace', Backspace: 'remove', '.': 'removeAll',
     s: e.shiftKey ? 'saveAs' : 'save', o: 'open', n: 'new', w: 'closeTab', k: 'clearConsole' }[k];
   if (cmd) { e.preventDefault(); e.stopPropagation(); lastKeyCmd = { cmd, at: performance.now() }; COMMANDS[cmd](); }

@@ -6,3 +6,5 @@ web/vendor/
 .tools/
 assets/source/
 CLAUDE.md
+build-win-*/
+imgui.ini

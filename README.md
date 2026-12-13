@@ -3,7 +3,8 @@
 # Chudio
 
 > **Beta.** Chudio is early, in-progress software. It works for everyday use on macOS,
-> but expect bugs and changes. The Windows build has not been tested yet.
+> but expect bugs and changes. On Windows it builds, passes the engine tests and opens
+> (Windows 11 x64); audio devices, ChuGL and pop-out windows there are still being checked.
 > Bug reports and ideas are welcome in [Issues](https://github.com/ThanasisEpitideios/chudio/issues).
 
 A modern environment for [ChucK](https://chuck.stanford.edu) (a successor to miniAudicle), as a desktop app for macOS and Windows.
@@ -138,7 +139,11 @@ scripts/run.sh        # opens the app (--dev: loads the project's web/ folder)
 
 For a quick setup from local copies: `LOCAL_DEPS=/path/to/deps scripts/setup.sh`.
 
-### Windows (not tested yet)
+### Windows
+Tested on Windows 11 x64 with Visual Studio 2022: setup, build and `test.ps1` (`failures: 0`) work, and the app opens.
+Not checked yet: audio devices (WASAPI/ASIO), ChuGL, pop-out windows.
+
+
 Requirements: Git, Python 3 and Visual Studio 2022 (or the Build Tools) with "Desktop development with C++".
 In PowerShell, from the project folder:
 
@@ -151,6 +156,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1     # opens the app (-D
 
 - The WebView2 SDK is downloaded into `deps\webview2` and linked statically; the WebView2 runtime ships with Windows 10/11.
 - x64 by default (`build.ps1 -Arch ARM64` for a native ARM64 build). Chugins such as ChuGL must match the app's architecture.
+- `Chudio.exe` needs the `web\` and `examples\` folders next to it, and the Visual C++ runtime (`MSVCP140.dll`), present wherever Visual Studio or most other apps are installed.
 
 ## Architecture
 

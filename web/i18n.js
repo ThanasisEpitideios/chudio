@@ -155,10 +155,14 @@ try { lang = localStorage.getItem(STORE) || 'en'; } catch (e) { /* */ }
 if (!DICTS[lang]) lang = 'en';
 document.documentElement.lang = lang;
 
+// The texts write shortcuts the macOS way (⌘↩); elsewhere the command key is Ctrl.
+const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
+const keyNames = (s) => (isMac ? s : s.replace(/⌘(↩|⌫|.)/g, (m, k) => 'Ctrl+' + ({ '↩': 'Enter', '⌫': 'Backspace' }[k] || k)));
+
 function t(key, vars) {
   let s = (DICTS[lang] && DICTS[lang][key]) ?? en[key] ?? key;
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
-  return s;
+  return keyNames(s);
 }
 
 // HTML texts with data-i18n / data-i18n-title
