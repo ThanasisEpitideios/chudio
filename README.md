@@ -7,7 +7,8 @@
 > (Windows 11 x64); audio devices, ChuGL and pop-out windows there are still being checked.
 > Bug reports and ideas are welcome in [Issues](https://github.com/ThanasisEpitideios/chudio/issues).
 
-A modern environment for [ChucK](https://chuck.stanford.edu) (a successor to miniAudicle), as a desktop app for macOS and Windows.
+A modern environment for [ChucK](https://chuck.stanford.edu), as a desktop app for macOS and Windows.
+An independent project, not affiliated with the ChucK team.
 *Chudio* = ChucK + studio + audio.
 
 - **Monaco** editor (the one in VS Code), with ChucK syntax colors, autocomplete and inline error markers.
