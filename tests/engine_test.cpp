@@ -392,6 +392,69 @@ int main (int argc, char** argv)
     statusRound (e);
     check ("vm time restarted", e.vmSeconds() < 1.0, std::to_string (e.vmSeconds()));
 
+    // ---- 5c. type catalog (editor autocomplete / hover) ----
+    {
+        auto cat = e.typeCatalogJson();
+        auto has = [&] (const std::string& s) { return cat.find (s) != std::string::npos; };
+        check ("catalog is a JSON array", cat.size() > 1000 && cat.front() == '[' && cat.back() == ']',
+               std::to_string (cat.size()) + " bytes");
+        check ("catalog has SinOsc (a UGen)", has ("{\"name\":\"SinOsc\",\"parent\":\"Osc\""));
+        check ("catalog has Math.sin (static)", has ("\"name\":\"sin\",\"ret\":\"float\",\"args\":[\"float x\"],\"static\":true"));
+        check ("catalog has Std.mtof", has ("\"name\":\"mtof\""));
+        check ("catalog has no array types", ! has ("[]\",\"parent\""));
+        // CHUDIO_TYPES_OUT=file: writes the catalog (to try the editor in a browser)
+        if (const char* outPath = std::getenv ("CHUDIO_TYPES_OUT")) std::ofstream (outPath) << cat;
+        auto bi = ChuckEngine::builtinCatalogJson();   // VM off: ChucK's own classes, no chugins
+        check ("builtin catalog has Math.sin", bi.find ("\"name\":\"sin\",\"ret\":\"float\"") != std::string::npos,
+               std::to_string (bi.size()) + " bytes");
+        check ("builtin catalog has no chugins (ChuGL)", bi.find ("\"name\":\"GCube\"") == std::string::npos
+                                                        && has ("\"name\":\"GCube\""));
+        int before = e.typeCount();
+        auto pc = e.add ("public class ChudioCatTest { fun float twice(float x) { return 2 * x; } }", "cat.ck");
+        check ("public class compiles", pc.ok, pc.errors);
+        runFor (e, 0.01);
+        cat = e.typeCatalogJson();
+        check ("new public class in catalog", has ("{\"name\":\"ChudioCatTest\"") && has ("\"name\":\"twice\",\"ret\":\"float\",\"args\":[\"float x\"]"));
+        check ("type count grows", e.typeCount() > before, std::to_string (before) + " -> " + std::to_string (e.typeCount()));
+    }
+
+    // ---- 5d. chugin folders: added to the system paths (chugins load, .ck can be @import-ed) ----
+    {
+        auto dir = std::filesystem::temp_directory_path() / "chudio-chugin-test";
+        std::filesystem::create_directories (dir);
+        std::ofstream (dir / "ChudioLibTest.ck") << "public class ChudioLibTest { fun int answer() { return 42; } }\n";
+        const char* use = "@import \"ChudioLibTest\"\nChudioLibTest t; <<< \"answer\", t.answer() >>>;";
+        e.shutdown();
+        e.setChuginFolders ({});
+        e.init (SR, 0, 2, ".");
+        check ("without the folder: import fails", ! e.add (use, "use1.ck").ok);
+        e.shutdown();
+        e.setChuginFolders ({ dir.string() });
+        check ("restart with a chugin folder", e.init (SR, 0, 2, "."));
+        auto ur = e.add (use, "use2.ck");
+        check ("with the folder: import works", ur.ok, ur.errors);
+        runFor (e, 0.01);
+        check ("imported class runs", e.drainConsole().find ("answer 42") != std::string::npos);
+        check ("default folders known", ! ChuckEngine::defaultChuginFolders().empty());
+        // a folder chuck already searches (e.g. the system chugins) must not load its chugins twice
+        e.shutdown();
+        auto sys = ChuckEngine::defaultChuginFolders().front();
+        e.setChuginFolders ({ sys, sys + "/", dir.string(), dir.string() });
+        e.drainConsole();
+        check ("restart with a default folder listed again", e.init (SR, 0, 2, "."));
+        auto dupOut = e.drainConsole();
+        check ("no duplicate class errors", dupOut.find ("already") == std::string::npos
+                                            && dupOut.find ("duplicate") == std::string::npos, dupOut.substr (0, 300));
+        check ("sound after duplicate folders", e.add ("SinOsc s => dac; 0.2 => s.gain; 1::day => now;", "dup.ck").ok);
+        float dp = runFor (e, 0.1);
+        check ("duplicate folders: VM runs", std::fabs (dp - 0.2f) < 0.02f, std::to_string (dp));
+        e.removeAll();
+        e.shutdown();
+        e.setChuginFolders ({});
+        e.init (SR, 0, 2, ".");
+        std::filesystem::remove_all (dir);
+    }
+
     // ---- 6. the examples (folder as argv[1]): compile, audio, globals ----
     if (argc > 1)
     {

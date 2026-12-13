@@ -16,6 +16,7 @@
 #include <vector>
 
 class ChucK;
+struct Chuck_Env;
 struct Chuck_DL_MainThreadHook;
 
 class ChuckEngine
@@ -50,6 +51,13 @@ public:
 
     ChuckEngine();
     ~ChuckEngine();
+
+    // extra chugin folders (like miniAudicle's ChuGin search paths): chugins in them load
+    // automatically, .ck files in them can be @import-ed. Takes effect at the next init().
+    void setChuginFolders (std::vector<std::string> folders) { m_chuginFolders = std::move (folders); }
+    const std::vector<std::string>& chuginFolders() const { return m_chuginFolders; }
+    // the folders the command-line chuck searches (system, packages, user)
+    static std::vector<std::string> defaultChuginFolders();
 
     // starts the VM (once)
     bool init (int sampleRate, int inChannels, int outChannels, const std::string& workingDir);
@@ -102,6 +110,16 @@ public:
     void setGlobalArray (const std::string& name, std::vector<double> values);
     void triggerEvent (const std::string& name);                         // broadcast
 
+    // (UI thread, like compiling) every public class the VM knows, chugins and public
+    // classes of running scripts included, as JSON for the editor (autocomplete, hover):
+    // [{ "name", "parent", "doc", "ugen", "funcs": [{ "name", "ret", "args": ["float freq"], "static", "ctor", "doc" }],
+    //    "vars": [{ "name", "type", "static", "doc" }] }]
+    std::string typeCatalogJson();
+    // the same for ChucK's built-in classes only (no chugins), without a running VM
+    static std::string builtinCatalogJson();
+    // changes when the set of classes may have changed (VM start, a new public class)
+    int typeCount();
+
     ChucK* chuck() { return m_chuck.get(); }
 
     // (main thread) ChuGL: the chugin asks for its render loop to run on the main thread.
@@ -125,6 +143,7 @@ public:
 
 private:
     static void statusCallback (const struct Chuck_Msg* msg);
+    static std::string catalogOf (Chuck_Env* env);
 public:
     // (VM thread) answers about globals; called by callbacks in the .cpp
     void onGlobalsList (std::vector<GlobalVar> list);
@@ -135,6 +154,7 @@ private:
     std::unique_ptr<ChucK> m_chuck;
     std::mutex m_lifeMutex;   // process() vs init()/shutdown()
     int m_sampleRate = 48000, m_inCh = 0, m_outCh = 2;
+    std::vector<std::string> m_chuginFolders;
 
     std::mutex m_consoleMutex;
     std::string m_console;

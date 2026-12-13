@@ -76,6 +76,26 @@ const std::map<std::string, Text>& texts()
         { "cmd.vmStart", { "Start VM", "Start VM" } },
         { "cmd.vmStop", { "Stop VM", "Stop VM" } },
         { "cmd.audioSettings", { "Audio Settings...", "Ρυθμίσεις ήχου..." } },
+        { "cmd.chuginFolders", { "ChuGin Folders...", "Φάκελοι ChuGins..." } },
+        { "dlg.chugins", { "ChuGin Folders", "Φάκελοι ChuGins" } },
+        { "dlg.chugins.info", { "Chugins (.chug) in these folders load automatically when the VM starts, as in miniAudicle. "
+                                "Libraries (.ck) in them can be used with @import.",
+                                "Τα chugins (.chug) σε αυτούς τους φακέλους φορτώνονται αυτόματα όταν ξεκινά η VM, όπως στο miniAudicle. "
+                                "Οι βιβλιοθήκες (.ck) σε αυτούς χρησιμοποιούνται με @import." } },
+        { "dlg.chugins.default", { "Always searched (as by chuck):", "Πάντα ψάχνονται (όπως από το chuck):" } },
+        { "dlg.chugins.isDefault", { "This folder is already searched, its chugins load anyway:",
+                                     "Σε αυτόν τον φάκελο ψάχνει ήδη το ChucK, τα chugins του φορτώνονται έτσι κι αλλιώς:" } },
+        { "dlg.chugins.add", { "Add Folder...", "Προσθήκη φακέλου..." } },
+        { "dlg.chugins.remove", { "Remove", "Αφαίρεση" } },
+        { "dlg.chugins.apply", { "Apply (restarts the VM)", "Εφαρμογή (επανεκκίνηση VM)" } },
+        { "dlg.chugins.cancel", { "Cancel", "Άκυρο" } },
+        { "dlg.chugins.choose", { "Choose a chugin folder", "Διάλεξε φάκελο με chugins" } },
+        { "chugins.restarted", { "[chudio] chugin folders changed: VM restarted (running shreds were stopped)\n",
+                                 "[chudio] οι φάκελοι chugins άλλαξαν: η VM ξεκίνησε ξανά (τα shreds σταμάτησαν)\n" } },
+        { "chugins.later", { "[chudio] chugin folders saved: they take effect when the VM starts\n",
+                             "[chudio] οι φάκελοι chugins αποθηκεύτηκαν: ισχύουν όταν ξεκινήσει η VM\n" } },
+        { "chugins.chugl", { "[chudio] chugin folders saved: ChuGL is running, so they take effect after you restart Chudio\n",
+                             "[chudio] οι φάκελοι chugins αποθηκεύτηκαν: τρέχει το ChuGL, οπότε ισχύουν μετά από επανεκκίνηση του Chudio\n" } },
         { "cmd.themeDark", { "Dark", "Σκούρο" } },
         { "cmd.themeLight", { "Light", "Ανοιχτό" } },
         { "cmd.themeAuto", { "System", "Όπως το σύστημα" } },
@@ -102,7 +122,7 @@ enum Cmd
     cmdUndo, cmdRedo, cmdCut, cmdCopy, cmdPaste, cmdSelectAll, cmdFind, cmdFindReplace, cmdComment,
     cmdAdd, cmdReplace, cmdRemove, cmdRemoveAll, cmdVm, cmdAudioSettings,
     cmdThemeDark, cmdThemeLight, cmdThemeAuto, cmdLangEn, cmdLangEl, cmdPopout, cmdClearConsole,
-    cmdChuckReference
+    cmdChuckReference, cmdChuginFolders
 };
 struct CmdDef { Cmd id; const char* text; const char* js; int key; int mods; };
 const std::vector<CmdDef>& commandDefs()
@@ -137,6 +157,7 @@ const std::vector<CmdDef>& commandDefs()
         { cmdPopout, "cmd.popout", "popout", 'p', C | S },
         { cmdClearConsole, "cmd.clearConsole", "clearConsole", 'k', C },
         { cmdChuckReference, "cmd.chuckReference", "", 0, 0 },
+        { cmdChuginFolders, "cmd.chuginFolders", "", 0, 0 },
     };
     return d;
 }
@@ -206,6 +227,12 @@ MainComponent::MainComponent()
     theme = settings->getValue ("theme", "dark");
     applyTheme (theme);
     language = settings->getValue ("language", "en");
+    {
+        std::vector<std::string> folders;
+        for (auto& f : StringArray::fromLines (settings->getValue ("chuginFolders")))
+            if (f.trim().isNotEmpty()) folders.push_back (f.trim().toStdString());
+        engine.setChuginFolders (std::move (folders));
+    }
 
     // menus
     commandManager.registerAllCommandsForTarget (this);
@@ -243,6 +270,10 @@ MainComponent::MainComponent()
     installMacShortcutMonitor ([] (int keyCode, int mods, void* ctx)
                                { return static_cast<MainComponent*> (ctx)->handleMacShortcut (keyCode, mods); }, this);
    #endif
+
+    // for development and tests: CHUDIO_START_VM=1 starts the VM at launch
+    if (SystemStats::getEnvironmentVariable ("CHUDIO_START_VM", {}).isNotEmpty())
+        MessageManager::callAsync ([this] { setVmRunning (true); });
 
     startTimerHz (30);
 }
@@ -289,6 +320,16 @@ std::optional<WebBrowserComponent::Resource> MainComponent::getResource (const S
 {
     auto path = url.upToFirstOccurrenceOf ("?", false, false).fromFirstOccurrenceOf ("/", false, false);
     if (path.isEmpty()) path = "index.html";
+    if (path == "__types.json")   // the VM's classes for the editor (sendTypes)
+    {
+        WebBrowserComponent::Resource r;
+        r.data.resize (typesJson.size());
+        std::memcpy (r.data.data(), typesJson.data(), typesJson.size());
+        r.mimeType = "application/json";
+        if (SystemStats::getEnvironmentVariable ("CHUDIO_DEBUG", {}).isNotEmpty())
+            std::fprintf (stderr, "[chudio] serve %s (%d bytes)\n", url.toRawUTF8(), (int) typesJson.size());
+        return r;
+    }
     auto root = webDir();
     auto f = root.getChildFile (path);
     if (! f.isAChildOf (root) || ! f.existsAsFile())
@@ -354,6 +395,7 @@ void MainComponent::handleEvent (const String& id, const var& p)
         broadcast ("lang", obj ({ { "lang", language } }));
         sendPanelState();
         if (! lastScriptGroups.isVoid()) broadcast ("scriptGroups", lastScriptGroups);
+        sendTypes (true);
     }
     else if (id == "add")        compile (p, false);
     else if (id == "replace")    compile (p, true);
@@ -445,6 +487,7 @@ void MainComponent::compile (const var& p, bool replace)
                                   { "shreds", ids },
                                   { "errors", String (r.errors) } }));
     engine.requestStatus();
+    if (r.ok) sendTypes (false);   // a new public class
 }
 
 void MainComponent::openFile()
@@ -490,6 +533,186 @@ void MainComponent::saveFile (const var& p)
                               auto f = fc.getResult();
                               if (f != File()) write (f.withFileExtension ("ck"));
                           });
+}
+
+namespace
+{
+// The ChuGin Folders dialog: a list of folders, Add / Remove, Apply / Cancel.
+class ChuginFoldersComponent : public Component, private ListBoxModel
+{
+public:
+    using Tr = std::function<String (const char*)>;
+    ChuginFoldersComponent (StringArray initial, StringArray defaults, Tr tr,
+                            std::function<void (StringArray)> onApply)
+        : folders (std::move (initial)), defaultFolders (defaults), trFn (std::move (tr)), apply (std::move (onApply))
+    {
+        info.setText (trFn ("dlg.chugins.info"), dontSendNotification);
+        info.setJustificationType (Justification::topLeft);
+        info.setMinimumHorizontalScale (1.0f);
+        addAndMakeVisible (info);
+
+        list.setModel (this);
+        list.setRowHeight (24);
+        list.setOutlineThickness (1);
+        addAndMakeVisible (list);
+
+        String d = trFn ("dlg.chugins.default") + "\n";
+        for (auto& f : defaults) d += "  " + f + "\n";
+        defaultsLabel.setText (d.trimEnd(), dontSendNotification);
+        defaultsLabel.setJustificationType (Justification::topLeft);
+        defaultsLabel.setColour (Label::textColourId, findColour (Label::textColourId).withAlpha (0.6f));
+        defaultsLabel.setFont (FontOptions (12.0f));
+        addAndMakeVisible (defaultsLabel);
+
+        addButton.setButtonText (trFn ("dlg.chugins.add"));
+        removeButton.setButtonText (trFn ("dlg.chugins.remove"));
+        applyButton.setButtonText (trFn ("dlg.chugins.apply"));
+        cancelButton.setButtonText (trFn ("dlg.chugins.cancel"));
+        for (auto* b : { &addButton, &removeButton, &applyButton, &cancelButton }) addAndMakeVisible (b);
+
+        addButton.onClick = [this] { chooseFolder(); };
+        removeButton.onClick = [this]
+        {
+            auto row = list.getSelectedRow();
+            if (row >= 0 && row < folders.size()) { folders.remove (row); list.updateContent(); list.repaint(); }
+            updateButtons();
+        };
+        applyButton.onClick = [this] { auto f = folders; auto a = apply; close(); a (f); };
+        cancelButton.onClick = [this] { close(); };
+        updateButtons();
+        setSize (620, 420);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (12);
+        info.setBounds (r.removeFromTop (40));
+        r.removeFromTop (6);
+        auto bottom = r.removeFromBottom (30);
+        cancelButton.setBounds (bottom.removeFromRight (100));
+        bottom.removeFromRight (8);
+        applyButton.setBounds (bottom.removeFromRight (200));
+        r.removeFromBottom (10);
+        defaultsLabel.setBounds (r.removeFromBottom (80));
+        r.removeFromBottom (6);
+        auto side = r.removeFromRight (150);
+        r.removeFromRight (8);
+        list.setBounds (r);
+        addButton.setBounds (side.removeFromTop (28));
+        side.removeFromTop (6);
+        removeButton.setBounds (side.removeFromTop (28));
+    }
+
+private:
+    int getNumRows() override { return folders.size(); }
+    void paintListBoxItem (int row, Graphics& g, int w, int h, bool selected) override
+    {
+        if (selected) g.fillAll (findColour (TextEditor::highlightColourId));
+        bool exists = File (folders[row]).isDirectory();
+        g.setColour (findColour (Label::textColourId).withAlpha (exists ? 1.0f : 0.5f));
+        g.setFont (FontOptions (14.0f));
+        g.drawText (folders[row] + (exists ? "" : "  (?)"), 6, 0, w - 12, h, Justification::centredLeft, true);
+    }
+    void selectedRowsChanged (int) override { updateButtons(); }
+
+    void updateButtons() { removeButton.setEnabled (list.getSelectedRow() >= 0); }
+
+    void chooseFolder()
+    {
+        auto start = folders.isEmpty() ? File::getSpecialLocation (File::userDocumentsDirectory) : File (folders[folders.size() - 1]);
+        chooser = std::make_unique<FileChooser> (trFn ("dlg.chugins.choose"), start);
+        SafePointer<ChuginFoldersComponent> safe (this);
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories,
+                              [safe] (const FileChooser& fc)
+                              {
+                                  if (safe == nullptr) return;
+                                  auto f = fc.getResult();
+                                  if (! f.isDirectory()) return;
+                                  // chuck already searches it: its chugins would only be listed twice
+                                  for (auto& d : safe->defaultFolders)
+                                      if (File (d) == f)
+                                      {
+                                          AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon,
+                                              safe->trFn ("dlg.chugins"), safe->trFn ("dlg.chugins.isDefault") + "\n" + f.getFullPathName());
+                                          return;
+                                      }
+                                  if (! safe->folders.contains (f.getFullPathName()))
+                                  {
+                                      safe->folders.add (f.getFullPathName());
+                                      safe->list.updateContent();
+                                      safe->list.selectRow (safe->folders.size() - 1);
+                                  }
+                              });
+    }
+
+    void close()
+    {
+        if (auto* dw = findParentComponentOfClass<DialogWindow>()) dw->exitModalState (0);
+    }
+
+    StringArray folders, defaultFolders;
+    Tr trFn;
+    std::function<void (StringArray)> apply;
+    Label info, defaultsLabel;
+    ListBox list;
+    TextButton addButton, removeButton, applyButton, cancelButton;
+    std::unique_ptr<FileChooser> chooser;
+};
+} // namespace
+
+void MainComponent::showChuginFolders()
+{
+    StringArray current, defaults;
+    for (auto& f : engine.chuginFolders()) current.add (String::fromUTF8 (f.c_str()));
+    for (auto& f : ChuckEngine::defaultChuginFolders()) defaults.add (String::fromUTF8 (f.c_str()));
+    auto* c = new ChuginFoldersComponent (current, defaults, [this] (const char* k) { return tr (k); },
+                                          [this] (StringArray f) { applyChuginFolders (f); });
+    DialogWindow::LaunchOptions o;
+    o.content.setOwned (c);
+    o.dialogTitle = tr ("dlg.chugins");
+    o.useNativeTitleBar = true;
+    o.resizable = true;
+    o.launchAsync();
+}
+
+void MainComponent::applyChuginFolders (const StringArray& folders)
+{
+    std::vector<std::string> list;
+    for (auto& f : folders) list.push_back (f.toStdString());
+    if (list == engine.chuginFolders()) return;
+    settings->setValue ("chuginFolders", folders.joinIntoString ("\n"));
+    settings->saveIfNeeded();
+    engine.setChuginFolders (std::move (list));
+    if (! engine.isInit())
+        engine.appendConsole (tr ("chugins.later").toRawUTF8());
+    else if (engine.mainThreadHookRunning())
+        engine.appendConsole (tr ("chugins.chugl").toRawUTF8());   // ChuGL keeps the VM: no restart
+    else
+    {
+        setVmRunning (false);
+        setVmRunning (true);
+        engine.appendConsole (tr ("chugins.restarted").toRawUTF8());
+    }
+}
+
+void MainComponent::sendTypes (bool force)
+{
+    if (! view) return;
+    // The catalog (~800 KB) is served as a file (__types.json, see getResource): sent as an
+    // event, a payload this big froze the app (JUCE/WebView2). The event only says it changed.
+    if (! engine.isInit())
+    {
+        // VM off: ChucK's own classes; the page keeps a full catalog from an earlier run instead
+        if (! force) return;
+        typesJson = ChuckEngine::builtinCatalogJson();
+        view->emitEventIfBrowserIsVisible ("types", obj ({ { "version", ++typesVersion }, { "partial", true } }));
+        return;
+    }
+    int n = engine.typeCount();
+    if (! force && n == lastTypeCount) return;
+    lastTypeCount = n;
+    typesJson = engine.typeCatalogJson();
+    view->emitEventIfBrowserIsVisible ("types", obj ({ { "version", ++typesVersion }, { "partial", false } }));
 }
 
 void MainComponent::showAudioSettings()
@@ -622,6 +845,7 @@ void MainComponent::refreshMenus()
     // in the app menu (Chudio ▸), like "Settings" in Mac apps
     PopupMenu extra;
     extra.addCommandItem (&commandManager, cmdAudioSettings);
+    extra.addCommandItem (&commandManager, cmdChuginFolders);
     MenuBarModel::setMacMainMenu (this, &extra);
    #endif
 }
@@ -643,7 +867,7 @@ PopupMenu MainComponent::getMenuForIndex (int index, const String&)
                 add (cmdSelectAll); m.addSeparator(); add (cmdFind); add (cmdFindReplace); m.addSeparator();
                 add (cmdComment); break;
         case 2: add (cmdAdd); add (cmdReplace); add (cmdRemove); add (cmdRemoveAll); m.addSeparator();
-                add (cmdVm); add (cmdAudioSettings); break;
+                add (cmdVm); add (cmdAudioSettings); add (cmdChuginFolders); break;
         case 3:
         {
             PopupMenu themes, langs;
@@ -690,6 +914,7 @@ bool MainComponent::perform (const InvocationInfo& info)
     switch (info.commandID)
     {
         case cmdAudioSettings:  showAudioSettings(); return true;
+        case cmdChuginFolders:  showChuginFolders(); return true;
         case cmdThemeDark:      applyTheme ("dark"); return true;
         case cmdThemeLight:     applyTheme ("light"); return true;
         case cmdThemeAuto:      applyTheme ("auto"); return true;
@@ -722,7 +947,13 @@ void MainComponent::startVm (int sr)
     if (! engine.init (sr, kChannels, kChannels, home))
         engine.appendConsole ("[chudio] ChucK VM failed to start\n");
     else
+    {
         engine.appendConsole (("[chudio] VM started (" + String (sr) + " Hz)\n").toRawUTF8());
+        for (auto& f : engine.chuginFolders())
+            engine.appendConsole (("[chudio] chugin folder: " + f
+                                   + (File (String::fromUTF8 (f.c_str())).isDirectory() ? "" : " (not found)") + "\n").c_str());
+        sendTypes (true);
+    }
 }
 
 void MainComponent::setVmRunning (bool on)

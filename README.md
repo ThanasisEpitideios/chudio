@@ -12,6 +12,10 @@ An independent project, not affiliated with the ChucK team.
 *Chudio* = ChucK + studio + audio.
 
 - **Monaco** editor (the one in VS Code), with ChucK syntax colors, autocomplete and inline error markers.
+- **Class-aware autocomplete and hover**: type `Math.`, `Std.` or `s.` (for `SinOsc s`) to list what is there;
+  hover a class or a variable for its description and all its methods, hover `s.freq` for that method.
+  The list comes from the running VM, so it includes your chugins and the public classes of your scripts.
+- **ChuGin folders** (Shreds ▸ ChuGin Folders...): extra folders whose chugins load automatically, as in miniAudicle.
 - **Add / Replace / Remove / Stop all** as in miniAudicle, a shred list and a console.
 - **Automatic controls panel**: knobs and sliders made from the `global` variables in your code.
 - Oscilloscope and output meters.

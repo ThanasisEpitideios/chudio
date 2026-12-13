@@ -69,6 +69,8 @@ const en = {
   'snip.gevent': 'Bang button in the panel (broadcast)', 'snip.while': 'Loop with time',
   'snip.fun': 'Function', 'snip.spork': 'New shred', 'snip.print': 'Print to the console',
   'snip.class': 'UGen class',
+  // hover over a class or variable
+  'hover.ctors': 'Constructors', 'hover.functions': 'Functions', 'hover.vars': 'Variables',
   // welcome code (first launch only)
   'welcome': `// Welcome to Chudio
 // ⌘↩ Add · ⌘\\ Replace · ⌘⌫ Remove · ⌘. Stop all
@@ -136,6 +138,7 @@ const el = {
   'snip.gevent': 'Κουμπί bang στο πάνελ (broadcast)', 'snip.while': 'Βρόχος με χρόνο',
   'snip.fun': 'Συνάρτηση', 'snip.spork': 'Νέο shred', 'snip.print': 'Εκτύπωση στην κονσόλα',
   'snip.class': 'Κλάση UGen',
+  'hover.ctors': 'Κατασκευαστές', 'hover.functions': 'Συναρτήσεις', 'hover.vars': 'Μεταβλητές',
   'welcome': `// Καλώς ήρθες στο Chudio
 // ⌘↩ Add · ⌘\\ Replace · ⌘⌫ Remove · ⌘. Stop all
 //

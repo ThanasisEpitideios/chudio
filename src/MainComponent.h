@@ -55,6 +55,10 @@ private:
     void openPath (const juce::File& f);
     void saveFile (const juce::var& p);
     void showAudioSettings();
+    void showChuginFolders();
+    void applyChuginFolders (const juce::StringArray& folders);   // saves them and restarts the VM
+    // the VM's classes and methods for the editor (autocomplete, hover); force: even if unchanged
+    void sendTypes (bool force);
     bool handleMacShortcut (int keyCode, int mods);   // ⌘ keys by physical key (see MacMenu.h)
     void changeListenerCallback (juce::ChangeBroadcaster*) override;   // the audio device changed: remember it
     void togglePanelWindow (const juce::String& key, const juce::String& name);
@@ -93,6 +97,9 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 
     int ticks = 0;
+    int lastTypeCount = -1;          // the type catalog last sent (sendTypes)
+    int typesVersion = 0;
+    std::string typesJson = "[]";    // served to the page as __types.json
 
     // ---- ChuGL ----
     // ChuGL runs its render loop on the main thread (ChucK's main thread hook).

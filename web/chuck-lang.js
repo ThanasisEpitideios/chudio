@@ -86,19 +86,176 @@ window.registerChuck = function (monaco) {
     ['print', '<<< ${1:"text"}, ${2:""} >>>;', 'snip.print'],
     ['class', 'class ${1:Name} extends ${2:Chugraph}\n{\n\tinlet => outlet;\n\t$0\n}', 'snip.class'],
   ];
+  // ---- classes and methods from the ChucK VM (chugins included), for "x." and hover ----
+  // The app sends them when the VM starts ("types"); the last ones are kept for the next launch,
+  // when the VM is still off.
+  const TYPES_KEY = 'chudio.types';
+  let classes = new Map();   // name -> { name, parent, doc, ugen, funcs, vars }
+  let full = false;   // from a running VM (with chugins), not just ChucK's own classes
+  function setTypes(json, partial) {
+    if (partial && full) return;
+    try {
+      const list = JSON.parse(json);
+      if (!Array.isArray(list) || !list.length) return;
+      classes = new Map(list.map((c) => [c.name, c]));
+      full = !partial;
+      if (full) try { localStorage.setItem(TYPES_KEY, json); } catch (e) { /* full: only this session */ }
+    } catch (e) { /* bad JSON: keep the old ones */ }
+  }
+  try { const saved = localStorage.getItem(TYPES_KEY); if (saved) setTypes(saved, false); } catch (e) { /* */ }
+  window.setChuckTypes = setTypes;
+  window.hasChuckTypes = () => full;
+
+  // the class and its parents: [{ cls, from }] (from: the class that defines it)
+  function lineage(name) {
+    const out = [], seen = new Set();
+    for (let c = classes.get(name); c && !seen.has(c.name); c = classes.get(c.parent)) { seen.add(c.name); out.push(c); }
+    return out;
+  }
+  // members by name: { name, funcs: [...overloads], vars: [...], from }
+  function members(typeName, staticOnly) {
+    const byName = new Map();
+    for (const c of lineage(typeName)) {
+      for (const f of c.funcs) {
+        if (f.ctor || (staticOnly && !f.static)) continue;
+        const m = byName.get(f.name) || byName.set(f.name, { name: f.name, funcs: [], vars: [], from: c.name }).get(f.name);
+        const sig = f.args.join(', ');
+        if (!m.funcs.some((g) => g.args.join(', ') === sig)) m.funcs.push({ ...f, from: c.name });
+      }
+      for (const v of c.vars) {
+        if (staticOnly && !v.static) continue;
+        const m = byName.get(v.name) || byName.set(v.name, { name: v.name, funcs: [], vars: [], from: c.name }).get(v.name);
+        if (!m.vars.length) m.vars.push({ ...v, from: c.name });
+      }
+    }
+    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+  const fsig = (f) => `${f.ret} ${f.name}(${f.args.join(', ')})`;
+  const vsig = (v) => `${v.type} ${v.name}`;
+  const prefix = (x) => (x.static ? 'static ' : '');
+
+  // names with a known class without a declaration in the code
+  const BUILTIN_VARS = { me: ['Shred'], dac: ['DAC', 'UGen_Multi', 'UGen'], adc: ['ADC', 'UGen_Multi', 'UGen'],
+    blackhole: ['UGen'], chout: ['IO'], cherr: ['IO'] };
+  // the class of a variable: its declaration in the code ("SinOsc s", "SinOsc @ s", "SinOsc s[4]")
+  function typeOfVar(model, name) {
+    if (BUILTIN_VARS[name]) return BUILTIN_VARS[name].find((t) => classes.has(t)) || null;
+    const re = new RegExp(`(?:^|[^\\w.])([A-Za-z_]\\w*)\\s*(?:\\[\\s*\\])*\\s*@?\\s+${name}\\b`, 'gm');
+    const text = model.getValue();
+    let m, found = null;
+    while ((m = re.exec(text))) if (classes.has(m[1])) found = m[1];
+    return found;
+  }
+  // what is left of a "." at (line, column): a class (static) or a variable (instance)
+  // "s.", "s[2].", "Math.", "me.", "mtof" ... returns { type, isStatic } or null
+  function resolveBefore(model, lineNumber, dotColumn) {
+    let left = model.getLineContent(lineNumber).slice(0, dotColumn - 1).replace(/\s+$/, '');
+    let arrayElem = false;
+    while (/\]$/.test(left)) {   // s[i][j] -> s
+      let depth = 0, i = left.length - 1;
+      for (; i >= 0; i--) { if (left[i] === ']') depth++; else if (left[i] === '[' && --depth === 0) break; }
+      left = left.slice(0, Math.max(0, i)).replace(/\s+$/, '');
+      arrayElem = true;
+    }
+    const m = /([A-Za-z_]\w*)$/.exec(left);
+    if (!m) return null;
+    const word = m[1];
+    const before = left.slice(0, left.length - word.length);
+    if (/\.\s*$/.test(before)) {   // a chain a.b.c: the type of the member b
+      const owner = resolveBefore(model, lineNumber, before.replace(/\s*\.\s*$/, '').length + 1);
+      if (!owner) return null;
+      const mem = members(owner.type, false).find((x) => x.name === word);
+      const t = mem && (mem.vars[0] ? mem.vars[0].type : mem.funcs[0] && mem.funcs[0].ret);
+      return t && classes.has(t) ? { type: t, isStatic: false } : null;
+    }
+    if (classes.has(word) && !arrayElem) return { type: word, isStatic: true };
+    const t = typeOfVar(model, word);
+    return t ? { type: t, isStatic: false } : null;
+  }
+
+  const md = (s) => String(s || '').replace(/([\\`*_{}\[\]<>])/g, '\\$1');
+  function memberDoc(m) {
+    const lines = [];
+    for (const f of m.funcs) lines.push('```chuck\n' + prefix(f) + fsig(f) + '\n```' + (f.doc ? '\n' + md(f.doc) : ''));
+    for (const v of m.vars) lines.push('```chuck\n' + prefix(v) + vsig(v) + '\n```' + (v.doc ? '\n' + md(v.doc) : ''));
+    return lines.join('\n\n');
+  }
+  // hover over a class or a variable: what it is and everything it has
+  function classDoc(typeName, varName) {
+    const chain = lineage(typeName);
+    if (!chain.length) return null;
+    const c = chain[0];
+    const head = (varName ? `\`${varName}\` : ` : '') + `**${c.name}**` +
+      (chain.length > 1 ? ' — ' + chain.slice(1).map((x) => x.name).join(' → ') : '');
+    const out = [head];
+    if (c.doc) out.push(md(c.doc));
+    const ctors = c.funcs.filter((f) => f.ctor && f.args.length);
+    if (ctors.length) out.push(`**${t('hover.ctors')}**\n\n` + ctors.map((f) => '`' + c.name + '(' + f.args.join(', ') + ')`').join('  \n'));
+    // the class's own members first, then each parent's (as in the ChucK reference)
+    const order = new Map(chain.map((x, i) => [x.name, i]));
+    const all = members(typeName, false).sort((a, b) => (order.get(a.from) - order.get(b.from)) || a.name.localeCompare(b.name));
+    const own = (x) => (x.from === c.name ? '' : `  · ${x.from}`);
+    const fns = all.filter((x) => x.funcs.length), vars = all.filter((x) => x.vars.length && !x.funcs.length);
+    if (fns.length) out.push(`**${t('hover.functions')}**\n\n` + fns.map((x) =>
+      x.funcs.map((f) => '`' + prefix(f) + fsig(f) + '`' + own(x)).join('  \n')).join('  \n'));
+    if (vars.length) out.push(`**${t('hover.vars')}**\n\n` + vars.map((x) => '`' + prefix(x.vars[0]) + vsig(x.vars[0]) + '`' + own(x)).join('  \n'));
+    return out.join('\n\n');
+  }
+
   monaco.languages.registerCompletionItemProvider('chuck', {
+    triggerCharacters: ['.'],
     provideCompletionItems(model, position) {
       const w = model.getWordUntilPosition(position);
       const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber,
         startColumn: w.startColumn, endColumn: w.endColumn };
+      // after a ".": the members of what is on the left
+      const charBefore = model.getLineContent(position.lineNumber)[w.startColumn - 2];
+      if (charBefore === '.') {
+        const r = resolveBefore(model, position.lineNumber, w.startColumn - 1);
+        if (!r) return { suggestions: [] };
+        return { suggestions: members(r.type, r.isStatic).map((m) => {
+          const isFn = m.funcs.length > 0, first = isFn ? m.funcs[0] : m.vars[0];
+          return {
+            label: { label: m.name, description: isFn ? first.ret : first.type,
+                     detail: isFn ? '(' + first.args.join(', ') + ')' + (m.funcs.length > 1 ? ` +${m.funcs.length - 1}` : '') : '' },
+            kind: isFn ? K.Method : K.Field, insertText: m.name, range,
+            documentation: { value: memberDoc(m) },
+            sortText: (m.from === r.type ? '0' : '1') + m.name,
+          };
+        }) };
+      }
       const out = [];
       for (const [label, text, doc] of snippets)
         out.push({ label, kind: K.Snippet, insertText: text, insertTextRules: Rule, documentation: t(doc), range, sortText: '0' + label });
       for (const k of keywords) out.push({ label: k, kind: K.Keyword, insertText: k, range });
       for (const k of builtins) out.push({ label: k, kind: K.Constant, insertText: k, range });
       for (const k of types) out.push({ label: k, kind: K.TypeParameter, insertText: k, range });
-      for (const k of ugens) out.push({ label: k, kind: K.Class, insertText: k, range });
+      const names = classes.size ? [...classes.keys()].filter((n) => !types.includes(n)) : ugens;
+      for (const k of names) {
+        const c = classes.get(k);
+        out.push({ label: k, kind: K.Class, insertText: k, range, detail: c && c.parent ? `extends ${c.parent}` : undefined,
+          documentation: c && c.doc ? { value: md(c.doc) } : undefined });
+      }
       return { suggestions: out };
+    }
+  });
+
+  monaco.languages.registerHoverProvider('chuck', {
+    provideHover(model, position) {
+      if (!classes.size) return null;
+      const w = model.getWordAtPosition(position);
+      if (!w) return null;
+      const range = new monaco.Range(position.lineNumber, w.startColumn, position.lineNumber, w.endColumn);
+      const line = model.getLineContent(position.lineNumber);
+      if (/\.\s*$/.test(line.slice(0, w.startColumn - 1))) {   // a member: s.freq
+        const dot = line.slice(0, w.startColumn - 1).replace(/\s+$/, '').length;
+        const r = resolveBefore(model, position.lineNumber, dot);
+        const m = r && members(r.type, false).find((x) => x.name === w.word);
+        return m ? { range, contents: [{ value: `**${m.from}.${m.name}**\n\n` + memberDoc(m) }] } : null;
+      }
+      if (classes.has(w.word)) return { range, contents: [{ value: classDoc(w.word) }] };
+      const tv = typeOfVar(model, w.word);
+      return tv ? { range, contents: [{ value: classDoc(tv, w.word) }] } : null;
     }
   });
 };

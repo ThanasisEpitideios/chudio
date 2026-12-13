@@ -622,6 +622,16 @@ window.addEventListener('keydown', (e) => {
 
 // ---------------------------------------------------------------- language
 on('lang', (p) => window.I18N.setLang(p.lang));
+// the VM's classes and methods (autocomplete after ".", hover): the event only says they changed,
+// the catalog itself (~800 KB) comes as a file from the app
+on('types', (p) => {
+  // partial (VM off: no chugins): only if there is no full catalog from an earlier run
+  if (p.partial && (window.hasChuckTypes ? window.hasChuckTypes() : localStorage.getItem('chudio.types'))) return;
+  fetch('__types.json?v=' + p.version).then((r) => r.text()).then((json) => {
+    if (window.setChuckTypes) window.setChuckTypes(json, p.partial);
+    else if (!p.partial) try { localStorage.setItem('chudio.types', json); } catch (e) { /* */ }
+  }).catch((e) => emit('jsError', { text: 'types: ' + e }));
+});
 window.I18N.onChange(() => relabel());
 function relabel() {
   applyTheme(theme);

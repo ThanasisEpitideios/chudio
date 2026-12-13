@@ -9,6 +9,9 @@
 #include "chuck.h"
 #include "chuck_dl.h"
 #include "chuck_vm.h"
+#include "chuck_compile.h"
+#include "chuck_type.h"
+#include "chuck_errmsg.h"
 #include "util_string.h"
 
 #include "chuck_globals.h"
@@ -71,6 +74,14 @@ std::list<std::string> paths (const char* s)
 
 ChuckEngine::ChuckEngine() = default;
 
+std::vector<std::string> ChuckEngine::defaultChuginFolders()
+{
+    std::vector<std::string> out;
+    for (auto* s : { g_default_path_system, g_default_path_packages, g_default_path_user })
+        for (auto& p : paths (s)) out.push_back (p);
+    return out;
+}
+
 ChuckEngine::~ChuckEngine()
 {
     shutdown();
@@ -95,8 +106,12 @@ bool ChuckEngine::init (int sampleRate, int inChannels, int outChannels, const s
     ck->setParam (CHUCK_PARAM_TTY_COLOR, (t_CKINT) FALSE);
     ck->setParam (CHUCK_PARAM_WORKING_DIRECTORY, workingDir);
     ck->setParam (CHUCK_PARAM_CHUGIN_ENABLE, (t_CKINT) TRUE);
-    // same folders as the command-line chuck
-    ck->setParam (CHUCK_PARAM_IMPORT_PATH_SYSTEM, paths (g_default_path_system));
+    // same folders as the command-line chuck; the user's chugin folders join the system
+    // folders, so their chugins load automatically (as in miniAudicle)
+    auto system = paths (g_default_path_system);
+    for (auto& f : m_chuginFolders)
+        if (! f.empty()) system.push_back (expand_filepath (f));
+    ck->setParam (CHUCK_PARAM_IMPORT_PATH_SYSTEM, system);
     ck->setParam (CHUCK_PARAM_IMPORT_PATH_PACKAGES, paths (g_default_path_packages));
     ck->setParam (CHUCK_PARAM_IMPORT_PATH_USER, paths (g_default_path_user));
 
@@ -626,4 +641,155 @@ bool ChuckEngine::runMainThreadHook()
     hook->m_hook (hook->m_bindle);   // blocks while the window is open
     m_hookRunning = false;
     return true;
+}
+
+//==============================================================================
+// Type catalog (for the editor)
+//==============================================================================
+namespace
+{
+std::string jsonStr (const std::string& s)
+{
+    std::string o = "\"";
+    for (unsigned char c : s)
+    {
+        switch (c)
+        {
+            case '"':  o += "\\\""; break;
+            case '\\': o += "\\\\"; break;
+            case '\n': o += "\\n"; break;
+            case '\r': break;
+            case '\t': o += "\\t"; break;
+            default:
+                if (c < 0x20) { char b[8]; std::snprintf (b, sizeof b, "\\u%04x", c); o += b; }
+                else o += (char) c;
+        }
+    }
+    return o + "\"";
+}
+
+std::string typeName (const Chuck_Type* t)
+{
+    if (! t) return "void";
+    std::string s = t->base_name;
+    for (t_CKUINT i = 0; i < t->array_depth; ++i) s += "[]";
+    return s;
+}
+
+// as CKDoc (ulib_doc.cpp): entries marked "(hidden)" are not shown
+bool hidden (const std::string& doc) { return doc.find ("(hidden)") != std::string::npos; }
+
+// a class worth showing: has a name, is not an array type, not an internal '@' type
+bool listable (const Chuck_Type* t)
+{
+    return t && ! t->base_name.empty() && t->array_depth == 0 && t->base_name.find ('@') == std::string::npos
+        && ! hidden (t->doc);
+}
+// built-in and chugin classes (global namespace) and public classes of scripts (user namespace)
+std::vector<Chuck_Type*> allTypes (Chuck_Env* env)
+{
+    std::vector<Chuck_Type*> types, user;
+    env->global()->get_types (types);
+    if (env->user()) env->user()->get_types (user);
+    for (auto* t : user)
+        if (std::find (types.begin(), types.end(), t) == types.end()) types.push_back (t);
+    return types;
+}
+} // namespace
+
+int ChuckEngine::typeCount()
+{
+    if (! m_chuck || ! m_chuck->compiler() || ! m_chuck->compiler()->env()) return 0;
+    return (int) allTypes (m_chuck->compiler()->env()).size();
+}
+
+std::string ChuckEngine::typeCatalogJson()
+{
+    if (! m_chuck || ! m_chuck->compiler() || ! m_chuck->compiler()->env()) return "[]";
+    return catalogOf (m_chuck->compiler()->env());
+}
+
+std::string ChuckEngine::builtinCatalogJson()
+{
+    // a VM of its own, never started, without chugins: only ChucK's own classes, in a few ms
+    ChucK ck;
+    ck.setParam (CHUCK_PARAM_CHUGIN_ENABLE, (t_CKINT) FALSE);
+    ck.setParam (CHUCK_PARAM_IMPORT_PATH_SYSTEM, std::list<std::string>());
+    ck.setParam (CHUCK_PARAM_IMPORT_PATH_PACKAGES, std::list<std::string>());
+    ck.setParam (CHUCK_PARAM_IMPORT_PATH_USER, std::list<std::string>());
+    ck.setParam (CHUCK_PARAM_TTY_COLOR, (t_CKINT) FALSE);
+    if (! ck.init() || ! ck.compiler() || ! ck.compiler()->env()) return "[]";
+    return catalogOf (ck.compiler()->env());
+}
+
+std::string ChuckEngine::catalogOf (Chuck_Env* env)
+{
+    auto types = allTypes (env);
+
+    std::string out = "[";
+    bool firstType = true;
+    for (auto* t : types)
+    {
+        if (! listable (t)) continue;
+        if (! firstType) out += ",";
+        firstType = false;
+        out += "{\"name\":" + jsonStr (t->base_name);
+        out += ",\"parent\":" + jsonStr (t->parent_type ? t->parent_type->base_name : "");
+        out += ",\"doc\":" + jsonStr (t->doc);
+        out += std::string (",\"ugen\":") + (t->ugen_info ? "true" : "false");
+
+        out += ",\"funcs\":[";
+        bool first = true;
+        if (t->nspc)
+        {
+            std::vector<Chuck_Func*> funcs;
+            t->nspc->get_funcs (funcs);
+            std::vector<std::string> seen;   // each overload once (name includes the signature)
+            for (auto* f : funcs)
+            {
+                if (! f || f->is_dtor || hidden (f->doc) || ! f->def()) continue;
+                if (std::find (seen.begin(), seen.end(), f->name) != seen.end()) continue;
+                seen.push_back (f->name);
+                std::string name = f->base_name;
+                if (name.empty() || name[0] == '@') continue;
+                if (! first) out += ",";
+                first = false;
+                out += "{\"name\":" + jsonStr (name);
+                out += ",\"ret\":" + jsonStr (typeName (f->def()->ret_type));
+                out += ",\"args\":[";
+                bool firstArg = true;
+                for (a_Arg_List a = f->def()->arg_list; a; a = a->next)
+                {
+                    std::string an = a->var_decl && a->var_decl->xid ? S_name (a->var_decl->xid) : "";
+                    if (! firstArg) out += ",";
+                    firstArg = false;
+                    out += jsonStr (typeName (a->type) + (an.empty() ? "" : " " + an));
+                }
+                out += "]";
+                out += std::string (",\"static\":") + (f->is_static ? "true" : "false");
+                out += std::string (",\"ctor\":") + (f->is_ctor ? "true" : "false");
+                out += ",\"doc\":" + jsonStr (f->doc) + "}";
+            }
+        }
+        out += "],\"vars\":[";
+        first = true;
+        if (t->nspc)
+        {
+            std::vector<Chuck_Value*> vars;
+            t->nspc->get_values (vars);
+            for (auto* v : vars)
+            {
+                if (! v || v->name.empty() || v->name[0] == '@' || hidden (v->doc) || ! v->type) continue;
+                if (isa (v->type, env->ckt_function)) continue;
+                if (! first) out += ",";
+                first = false;
+                out += "{\"name\":" + jsonStr (v->name);
+                out += ",\"type\":" + jsonStr (typeName (v->type));
+                out += std::string (",\"static\":") + (v->is_static ? "true" : "false");
+                out += ",\"doc\":" + jsonStr (v->doc) + "}";
+            }
+        }
+        out += "]}";
+    }
+    return out + "]";
 }
