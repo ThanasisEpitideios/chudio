@@ -6,6 +6,7 @@
 > but expect bugs and changes. On Windows it builds, passes the engine tests and opens
 > (Windows 11 x64); audio devices, ChuGL and pop-out windows there are still being checked.
 > Bug reports and ideas are welcome in [Issues](https://github.com/ThanasisEpitideios/chudio/issues).
+> Current version: 0.2.0, see the [changelog](CHANGELOG.md).
 
 A modern environment for [ChucK](https://chuck.stanford.edu), as a desktop app for macOS and Windows.
 An independent project, not affiliated with the ChucK team.

@@ -1,0 +1,57 @@
+# Changelog
+
+What changed in each version of Chudio. The version number is in `CMakeLists.txt`
+(`project(chudio VERSION ...)`); each version has a git tag (`v0.2.0`).
+
+## 0.2.0 (2026-12-14)
+
+### Editor
+- **Autocomplete after a dot**: `Math.`, `Std.`, `me.`, `s.` (for `SinOsc s`), `arr[0].` list what
+  is there, with arguments and return types.
+- **Hover**: over a class or a variable, its description, parents, constructors and all methods
+  (its own first, then each parent's); over `s.freq`, that method's forms and description.
+- The list comes from the running VM, so it includes chugins and the public classes of your
+  scripts. With the VM off, ChucK's own classes are used, or the full list from the last run.
+
+### ChucK
+- **ChuGin folders** (Shreds ▸ ChuGin Folders..., also in the Chudio menu on macOS): extra
+  folders whose chugins load automatically, as in miniAudicle; `.ck` libraries in them can be
+  used with `@import`. Applying restarts the VM.
+
+### Controls panel
+- `global int[]` / `global float[]` become a row of controls: number boxes, steps (drag to draw
+  values), on/off pads and text. Elements change while the code plays, without Replace.
+- Arrays can be resized from the panel (+ / −, or more or fewer numbers in the text form).
+- Groups of arrays share one size (`// group a` on the declaration line, or from the control's
+  settings).
+- Playhead: `global int pos;  // playhead a` highlights the step being played.
+- New example: `step-sequencer.ck`.
+
+### App
+- New name: **Chudio** (ChucK + studio + audio). Settings saved under the old name are taken over.
+- The VM is off when the app starts; Add while it is off says so.
+- The audio device chosen in Audio Settings is remembered; if it is missing at launch, Audio
+  Settings opens instead of falling back to the speakers.
+
+### Windows
+- First Windows build (Windows 11 x64, Visual Studio 2022): PowerShell scripts
+  (`setup.ps1`, `build.ps1`, `test.ps1`, `run.ps1`), WebView2, menus inside the window.
+- Shortcuts are shown as Ctrl+... outside macOS, and work by physical key (also with a Greek
+  keyboard layout).
+
+### Fixes
+- macOS: ⌘ shortcuts work with any keyboard layout.
+- ChuGL: only ChuGL's own main thread hook is used (other chugins, e.g. PluginHost, register one too).
+- Plugins built with JUCE no longer crash the app (hidden symbol visibility).
+- WebView2's harmless "ResizeObserver loop" notice is no longer shown as an error.
+
+## 0.1.0 (2026-12-12)
+
+First version (beta), as *ChucK Studio*, for macOS.
+
+- Monaco editor with ChucK syntax colors, autocomplete and inline error markers.
+- Add / Replace / Remove / Stop all, a shred list and a console.
+- Controls panel made from `global` variables: sliders, knobs, buttons, bangs.
+- Oscilloscope and output meters; pop-out windows with each script's controls.
+- ChuGL graphics in their own window.
+- Dark / light / system theme; English and Greek UI.
