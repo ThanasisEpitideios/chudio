@@ -6,7 +6,7 @@
 > but expect bugs and changes. On Windows it builds, passes the engine tests and opens
 > (Windows 11 x64); audio devices, ChuGL and pop-out windows there are still being checked.
 > Bug reports and ideas are welcome in [Issues](https://github.com/ThanasisEpitideios/chudio/issues).
-> Current version: 0.2.0, see the [changelog](CHANGELOG.md).
+> Current version: 0.3.0, see the [changelog](CHANGELOG.md).
 
 A modern environment for [ChucK](https://chuck.stanford.edu), as a desktop app for macOS and Windows.
 An independent project, not affiliated with the ChucK team.
@@ -50,6 +50,10 @@ while (true) { cutoff => f.freq; (play ? volume : 0.0) => s.gain; 10::ms => now;
 | `global Event` | bang button | calls `broadcast()`, e.g. `hit => now;` in the code |
 | `global int name[8]` | a row of number boxes (on/off pads if all values are 0/1) | steps (vertical bars, like a step sequencer), on/off pads, text (`62 65 69 72` + Enter) |
 | `global float name[8]` | steps | number boxes, text |
+
+Float controls glide to a new value (20 ms, like Pd's `line~`), so dragging a slider does not click.
+Change it in ⚙ or in the comment: `// knob 0..1 smooth 50` (`smooth 0`: at once).
+Read the control often in the code (e.g. `1::ms => now`) to hear the glide smoothly.
 
 - **Form and range** (min/max) are changed from each control's ⚙, which can also hide or restore it. Settings are stored per global name.
 - **Optional comment** on the declaration line: a form (`knob`, `vslider`, `hslider`, `toggle`, `button`, `number`; for arrays `boxes`, `steps`, `pads`, `text` and `group <name>`; `playhead <group>` on an int) and a range `min..max`, e.g. `// vslider 0..1`. It is only a comment, so the code stays portable. Changes made from ⚙ take precedence.

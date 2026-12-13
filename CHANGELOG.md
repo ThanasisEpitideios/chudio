@@ -3,6 +3,14 @@
 What changed in each version of Chudio. The version number is in `CMakeLists.txt`
 (`project(chudio VERSION ...)`); each version has a git tag (`v0.2.0`).
 
+## 0.3.0 (2026-12-14)
+
+### Controls panel
+- **Smooth controls**: a float control glides to its new value in a straight line, sample by
+  sample in the VM (like Pd's `line~`), so dragging a slider no longer clicks. Default 20 ms;
+  set it in ⚙ or in the comment (`// knob 0..1 smooth 50`; `smooth 0` = at once).
+- The welcome code and `filter-sweep.ck` read their controls every 1 ms, to follow the glide.
+
 ## 0.2.0 (2026-12-14)
 
 ### Editor

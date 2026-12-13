@@ -132,7 +132,7 @@ while (true)
     reso => f.Q;
     Std.mtof(pitch) => s.freq;
     (play ? volume : 0.0) => g.gain;
-    10::ms => now;
+    1::ms => now;   // read the controls often: Chudio glides them smoothly
 }
 `;
 

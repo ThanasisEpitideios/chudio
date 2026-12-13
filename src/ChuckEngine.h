@@ -103,7 +103,10 @@ public:
     void requestGlobals();
     std::vector<GlobalVar> globals();
     uint32_t globalsVersion() const { return m_globalsVersion.load(); }   // changes when the list changes
-    void setGlobal (const std::string& name, double value);              // int or float
+    // int or float. rampMs > 0 (floats): the value glides there in a straight line, sample by
+    // sample, like Pd's [line~]; the audio thread writes it into the VM (no zipper noise from
+    // a slider sending a new value every few ms)
+    void setGlobal (const std::string& name, double value, double rampMs = 0);
     // one element of an int[] or float[] (the size of the array does not change)
     void setGlobalElement (const std::string& name, int index, double value);
     // a whole int[] or float[]: the array takes the new size (1..kMaxArray elements)
@@ -167,6 +170,14 @@ private:
 
     std::mutex m_globalsMutex;
     std::vector<GlobalVar> m_globals;
+
+    // ramps of float globals: requested from the UI thread, run by the audio thread
+    struct RampRequest { std::string name; double target; int samples; };
+    struct Ramp { std::string name; double* value; double target, step; int left; };
+    std::mutex m_rampMutex;                 // only m_rampRequests (try_lock on the audio thread)
+    std::vector<RampRequest> m_rampRequests;
+    std::vector<Ramp> m_ramps;              // audio thread only (and shutdown, under m_lifeMutex)
+    void takeRampRequests();                // (audio thread)
     std::atomic<uint32_t> m_globalsVersion { 0 };
 
     static constexpr int kScopeSize = 8192;

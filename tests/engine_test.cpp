@@ -392,6 +392,55 @@ int main (int argc, char** argv)
     statusRound (e);
     check ("vm time restarted", e.vmSeconds() < 1.0, std::to_string (e.vmSeconds()));
 
+    // ---- 5b2. ramps of float globals (smooth controls, as Pd's line~) ----
+    {
+        e.removeAll();
+        runFor (e, 0.01);
+        // the output is the global itself, read every sample
+        auto rr2 = e.add ("global float level; 0.0 => level; Step one => Gain amp => dac; 1.0 => one.next;\n"
+                          "while (true) { level => amp.gain; 1::samp => now; }", "ramp.ck");
+        check ("ramp code compiles", rr2.ok, rr2.errors);
+        pollGlobals (e);
+        // the output of one block, sample by sample
+        auto block = [&] (int n) { std::vector<float> o ((size_t) n * 2); e.process (nullptr, o.data(), n); return o; };
+        block (BLOCK);
+        e.setGlobal ("level", 1.0, 20.0);   // 20 ms (the VM runs at e.sampleRate())
+        const int ms10 = e.sampleRate() / 100;
+        float maxJump = 0, prev = block (1)[0], at10 = 0;
+        for (int i = 1; i < 5 * ms10; ++i)  // 50 ms
+        {
+            float v = block (1)[0];
+            maxJump = std::fmax (maxJump, std::fabs (v - prev));
+            prev = v;
+            if (i == ms10 - 1) at10 = v;
+        }
+        check ("ramp: halfway after 10 ms", std::fabs (at10 - 0.5f) < 0.02f, std::to_string (at10));
+        check ("ramp: reaches the target", std::fabs (prev - 1.0f) < 1e-6f, std::to_string (prev));
+        check ("ramp: no jumps (line~)", maxJump < 0.002f, std::to_string (maxJump));
+        e.setGlobal ("level", 0.25);        // no ramp: at once
+        block (2);
+        check ("no ramp: value at once", std::fabs (block (1)[0] - 0.25f) < 1e-6f);
+        // a slider dragged: a new value every 16 ms, each with a 20 ms ramp
+        maxJump = 0; prev = block (1)[0];
+        for (int k = 0; k < 30; ++k)
+        {
+            e.setGlobal ("level", 0.25 + 0.5 * std::sin (k * 0.3), 20.0);
+            for (int i = 0; i < 768; ++i) { float v = block (1)[0]; maxJump = std::fmax (maxJump, std::fabs (v - prev)); prev = v; }
+        }
+        check ("dragged slider: no jumps", maxJump < 0.002f, std::to_string (maxJump));
+        // CPU: one second with a ramp running all the time, in normal blocks
+        auto t0 = std::chrono::steady_clock::now();
+        for (int b = 0; b < SR / BLOCK; ++b)
+        {
+            if (b % 3 == 0) e.setGlobal ("level", (b % 2) ? 0.2 : 0.8, 20.0);
+            block (BLOCK);
+        }
+        double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+        check ("ramps are cheap (1 s of audio)", ms < 250.0, std::to_string (ms) + " ms");
+        e.removeAll();
+        runFor (e, 0.01);
+    }
+
     // ---- 5c. type catalog (editor autocomplete / hover) ----
     {
         auto cat = e.typeCatalogJson();

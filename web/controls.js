@@ -13,6 +13,8 @@
 // Form and range are changed from each control's ⚙ and stored in localStorage.
 // Optionally, a comment on the declaration line gives the range/form:
 //   global float cutoff;   // knob 20..8000
+// Floats glide to a new value (default 20 ms, "smooth 50" in the comment or ⚙; "smooth 0": at once),
+// sample by sample in the VM, like Pd's line~: a dragged slider does not click.
 // The .ck code stays plain ChucK.
 (function () {
 'use strict';
@@ -29,6 +31,7 @@ const sameVal = (a, b) => (Array.isArray(a) ? Array.isArray(b) && a.length === b
 const FORM_LABEL = (f) => t('form.' + f);
 const STORE = 'chudio.controls';
 const MAX_ARRAY = 256;   // as ChuckEngine::kMaxArray
+const DEFAULT_SMOOTH = 20;   // ms
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -78,6 +81,8 @@ window.Controls = function ({ box, emit, codeTexts }) {
         if (gr) h.group = gr[1];
         const ph = /\bplayhead\s+(\w+)/.exec(m[3]);
         if (ph) h.playhead = ph[1];
+        const sm = /\bsmooth\s+(\d*\.?\d+)/.exec(m[3]);
+        if (sm) h.smooth = +sm[1];
         if (Object.keys(h).length) out.set(m[2], h);
       }
     }
@@ -105,7 +110,9 @@ window.Controls = function ({ box, emit, codeTexts }) {
     const gs = guessed.get(g.name);
     const min = u.min ?? (hint && hint.min) ?? gs.min;
     const max = u.max ?? (hint && hint.max) ?? gs.max;
-    return { form, min, max: max === min ? min + 1 : max, hidden: !!u.hidden };
+    // floats glide to a new value in `smooth` ms (as Pd's line~), so a dragged slider does not click
+    const smooth = g.type === 'float' ? Math.max(0, u.smooth ?? (hint && hint.smooth) ?? DEFAULT_SMOOTH) : 0;
+    return { form, min, max: max === min ? min + 1 : max, hidden: !!u.hidden, smooth };
   }
 
   function setUser(name, patch) {
@@ -149,11 +156,12 @@ window.Controls = function ({ box, emit, codeTexts }) {
     }
   }
 
-  function send(c, name, v) {
-    c.busyUntil = performance.now() + 400;   // do not "jump" back before the new value comes back
+  // ramp: ms for the VM to glide to the value (0: at once)
+  function send(c, name, v, ramp) {
+    c.busyUntil = performance.now() + 400 + (ramp || 0);   // do not "jump" back before the new value comes back
     c.pending = v;
     if (c.timer) return;
-    c.timer = setTimeout(() => { c.timer = 0; emit('setValue', { name, value: c.pending }); }, 16);
+    c.timer = setTimeout(() => { c.timer = 0; emit('setValue', { name, value: c.pending, ramp: ramp || 0 }); }, 16);
   }
 
   // one element of an array (several elements may change within one drag)
@@ -320,7 +328,7 @@ window.Controls = function ({ box, emit, codeTexts }) {
           if (vert) { fill.style.height = n + '%'; thumb.style.bottom = n + '%'; }
           else { fill.style.width = n + '%'; thumb.style.left = n + '%'; }
           val.textContent = fmt(v, cfg.min, cfg.max, isInt);
-          if (s) send(c, g.name, v);
+          if (s) send(c, g.name, v, cfg.smooth);
         };
         drag(bar, c, (ev) => {
           const r = bar.getBoundingClientRect();
@@ -341,7 +349,7 @@ window.Controls = function ({ box, emit, codeTexts }) {
           ptr.setAttribute('x1', 28 + 6 * Math.cos(rad)); ptr.setAttribute('y1', 28 + 6 * Math.sin(rad));
           ptr.setAttribute('x2', 28 + 14 * Math.cos(rad)); ptr.setAttribute('y2', 28 + 14 * Math.sin(rad));
           val.textContent = fmt(v, cfg.min, cfg.max, isInt);
-          if (s) send(c, g.name, v);
+          if (s) send(c, g.name, v, cfg.smooth);
         };
         drag(svg, c, (ev, st) => clampQ(st.v + (st.y - ev.clientY) * (cfg.max - cfg.min) / (ev.shiftKey ? 800 : 160)), false, cfg, clampQ);
         break;
@@ -349,7 +357,7 @@ window.Controls = function ({ box, emit, codeTexts }) {
       case 'number': {
         el.innerHTML = head + `<input type="number" step="${isInt ? 1 : 'any'}">`;
         const inp = el.querySelector('input');
-        c.update = (v, s) => { c.value = v; if (document.activeElement !== inp) inp.value = isInt ? Math.round(v) : +v.toFixed(4); if (s) send(c, g.name, v); };
+        c.update = (v, s) => { c.value = v; if (document.activeElement !== inp) inp.value = isInt ? Math.round(v) : +v.toFixed(4); if (s) send(c, g.name, v, cfg.smooth); };
         inp.onchange = () => { const v = isInt ? Math.round(+inp.value) : +inp.value; if (!isNaN(v)) c.update(v, true); };
         inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); };
         break;
@@ -357,14 +365,14 @@ window.Controls = function ({ box, emit, codeTexts }) {
       case 'toggle': {
         el.innerHTML = head + `<button class="tog"></button>`;
         const b = el.querySelector('.tog');
-        c.update = (v, s) => { c.value = v; b.classList.toggle('on', v !== 0); b.textContent = v !== 0 ? 'ON' : 'OFF'; if (s) send(c, g.name, v); };
+        c.update = (v, s) => { c.value = v; b.classList.toggle('on', v !== 0); b.textContent = v !== 0 ? 'ON' : 'OFF'; if (s) send(c, g.name, v, cfg.smooth); };
         b.onclick = () => c.update(c.value !== 0 ? 0 : 1, true);
         break;
       }
       case 'button': {
         el.innerHTML = head + `<button class="tog">●</button>`;
         const b = el.querySelector('.tog');
-        c.update = (v, s) => { c.value = v; b.classList.toggle('on', v !== 0); if (s) send(c, g.name, v); };
+        c.update = (v, s) => { c.value = v; b.classList.toggle('on', v !== 0); if (s) send(c, g.name, v, cfg.smooth); };
         b.onpointerdown = (e) => { b.setPointerCapture(e.pointerId); c.dragging = true; c.update(1, true); };
         b.onpointerup = b.onpointercancel = () => { c.dragging = false; c.update(0, true); };
         break;
@@ -539,6 +547,7 @@ window.Controls = function ({ box, emit, codeTexts }) {
       `<div class="seg">${forms.map((f) => `<button data-f="${f}" class="${f === cfg.form ? 'on' : ''}">${FORM_LABEL(f)}</button>`).join('')}</div>` +
       (hasRange ? `<div class="range"><label>min <input type="number" step="any" class="mn" value="${cfg.min}"></label>` +
         `<label>max <input type="number" step="any" class="mx" value="${cfg.max}"></label></div>` : '') +
+      (g.type === 'float' ? `<div class="range"><label>${t('ctl.smooth')} <input type="number" min="0" step="1" class="sm" value="${cfg.smooth}"> ms</label></div>` : '') +
       (isArr(g.type) ? (() => {
         const cur = groupOf.has(g.name) ? groupOf.get(g.name).id : '';
         const ids = [...new Set(['', 'a', 'b', 'c', 'd', ...groupIds])];
@@ -552,7 +561,12 @@ window.Controls = function ({ box, emit, codeTexts }) {
       const mn = +pop.querySelector('.mn').value, mx = +pop.querySelector('.mx').value;
       if (!isNaN(mn) && !isNaN(mx) && mx > mn) { openGear = null; setUser(g.name, { min: mn, max: mx }); }
     };
-    pop.querySelectorAll('.range input').forEach((i) => { i.onchange = apply; i.onkeydown = (e) => { if (e.key === 'Enter') apply(); }; });
+    pop.querySelectorAll('.range input.mn, .range input.mx').forEach((i) => { i.onchange = apply; i.onkeydown = (e) => { if (e.key === 'Enter') apply(); }; });
+    const sm = pop.querySelector('.sm');
+    if (sm) {
+      const applySm = () => { const v = +sm.value; if (!isNaN(v) && v >= 0) { openGear = null; setUser(g.name, { smooth: v }); } };
+      sm.onchange = applySm; sm.onkeydown = (e) => { if (e.key === 'Enter') applySm(); };
+    }
     pop.querySelector('.rs').onclick = () => { openGear = null; guessed.delete(g.name); delete user[g.name]; save(user); render(true); };
     pop.querySelector('.hd').onclick = () => { openGear = null; setUser(g.name, { hidden: true }); };
     pop.querySelectorAll('.grp button').forEach((b) => { b.onclick = () => { openGear = null; setUser(g.name, { group: b.dataset.g }); }; });

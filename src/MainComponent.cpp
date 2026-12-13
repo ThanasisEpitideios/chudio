@@ -421,7 +421,8 @@ void MainComponent::handleEvent (const String& id, const var& p)
         if (engine.mainThreadHookRunning()) leaveNativeFullscreen();
         engine.removeAll (glfwWindowFullscreen());
     }
-    else if (id == "setValue")   engine.setGlobal (p["name"].toString().toStdString(), (double) p["value"]);
+    else if (id == "setValue")   engine.setGlobal (p["name"].toString().toStdString(), (double) p["value"],
+                                                   p.hasProperty ("ramp") ? (double) p["ramp"] : 0.0);
     else if (id == "setArray")
     {
         std::vector<double> values;

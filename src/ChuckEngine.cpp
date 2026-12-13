@@ -140,6 +140,11 @@ void ChuckEngine::shutdown()
         std::lock_guard<std::mutex> lock (m_lifeMutex);
         old = std::move (m_chuck);
         m_keeperOn = false;
+        m_ramps.clear();   // they point into the old VM
+    }
+    {
+        std::lock_guard<std::mutex> lock (m_rampMutex);
+        m_rampRequests.clear();
     }
     old.reset();
     {
@@ -169,7 +174,30 @@ void ChuckEngine::process (const float* in, float* out, int frames)
         if (m_silentIn.size() < (size_t) frames * m_inCh) m_silentIn.assign ((size_t) frames * m_inCh, 0.f);
         in = m_silentIn.data();
     }
-    m_chuck->run (in, out, frames);
+    takeRampRequests();
+    if (m_ramps.empty())
+        m_chuck->run (in, out, frames);
+    else
+    {
+        // while a ramp runs: one sample at a time, the ramped values written in between
+        // (ChucK reads its globals once per sample, so the code sees a smooth line)
+        for (int i = 0; i < frames; ++i)
+        {
+            for (auto& r : m_ramps)
+            {
+                if (--r.left <= 0) *r.value = r.target;
+                else *r.value += r.step;
+            }
+            m_chuck->run (in + (size_t) i * m_inCh, out + (size_t) i * m_outCh, 1);
+            m_ramps.erase (std::remove_if (m_ramps.begin(), m_ramps.end(), [] (const Ramp& r) { return r.left <= 0; }),
+                           m_ramps.end());
+            if (m_ramps.empty() && i + 1 < frames)
+            {
+                m_chuck->run (in + (size_t) (i + 1) * m_inCh, out + (size_t) (i + 1) * m_outCh, frames - i - 1);
+                break;
+            }
+        }
+    }
 
     // oscilloscope (mono mix) and peaks
     float pl = 0, pr = 0;
@@ -528,7 +556,7 @@ std::vector<ChuckEngine::GlobalVar> ChuckEngine::globals()
     return m_globals;
 }
 
-void ChuckEngine::setGlobal (const std::string& name, double value)
+void ChuckEngine::setGlobal (const std::string& name, double value, double rampMs)
 {
     if (! m_chuck) return;
     std::string type;
@@ -537,8 +565,47 @@ void ChuckEngine::setGlobal (const std::string& name, double value)
         for (auto& g : m_globals)
             if (g.name == name) { type = g.type; g.value = type == "int" ? std::round (value) : value; }
     }
-    if (type == "float")    m_chuck->globals()->setGlobalFloat (name.c_str(), value);
+    if (type == "float")
+    {
+        // every float goes through the ramps (0 samples: at once), so that a value set without
+        // a ramp also stops a ramp still running for it
+        int samples = rampMs > 0 ? (int) std::lround (rampMs * 0.001 * m_sampleRate) : 0;
+        std::lock_guard<std::mutex> lock (m_rampMutex);
+        m_rampRequests.push_back ({ name, value, samples });
+    }
     else if (type == "int") m_chuck->globals()->setGlobalInt (name.c_str(), (t_CKINT) std::llround (value));
+}
+
+void ChuckEngine::takeRampRequests()
+{
+    std::vector<RampRequest> req;
+    {
+        std::unique_lock<std::mutex> lock (m_rampMutex, std::try_to_lock);
+        if (! lock.owns_lock() || m_rampRequests.empty()) return;   // busy: next block
+        req.swap (m_rampRequests);
+    }
+    auto* gm = m_chuck->globals();
+    for (auto& r : req)
+    {
+        auto it = std::find_if (m_ramps.begin(), m_ramps.end(), [&] (const Ramp& x) { return x.name == r.name; });
+        double* v;
+        if (it != m_ramps.end()) v = it->value;
+        else
+        {
+            gm->init_global_float (r.name);   // (exists already: the UI only sets globals the VM listed)
+            v = gm->get_ptr_to_global_float (r.name);
+        }
+        if (r.samples <= 0)
+        {
+            *v = r.target;
+            if (it != m_ramps.end()) m_ramps.erase (it);
+            continue;
+        }
+        // from wherever the value is now (the code may have changed it too)
+        Ramp ramp { r.name, v, r.target, (r.target - *v) / r.samples, r.samples };
+        if (it != m_ramps.end()) *it = ramp;
+        else m_ramps.push_back (ramp);
+    }
 }
 
 void ChuckEngine::setGlobalElement (const std::string& name, int index, double value)

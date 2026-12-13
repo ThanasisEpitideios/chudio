@@ -16,5 +16,5 @@ while (true)
     Std.mtof(pitch) => s.freq;
     reverb => r.mix;
     (play ? volume : 0.0) => g.gain;
-    10::ms => now;
+    1::ms => now;   // read the controls often: Chudio glides them smoothly
 }
