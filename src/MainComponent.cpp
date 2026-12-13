@@ -314,8 +314,11 @@ std::unique_ptr<WebBrowserComponent> MainComponent::makeView (const String& page
 {
     auto opts = WebBrowserComponent::Options {}
         .withBackend (WebBrowserComponent::Options::Backend::webview2)
+        // Windows: the WebView's data (open tabs, control settings) in %APPDATA%\Chudio, not in
+        // the temp folder, which Windows may clean up
         .withWinWebView2Options (WebBrowserComponent::Options::WinWebView2 {}
-            .withUserDataFolder (File::getSpecialLocation (File::tempDirectory).getChildFile ("Chudio")))
+            .withUserDataFolder (File::getSpecialLocation (File::userApplicationDataDirectory)
+                                     .getChildFile ("Chudio").getChildFile ("WebView2")))
         .withNativeIntegrationEnabled()
         .withKeepPageLoadedWhenBrowserIsHidden()
         .withResourceProvider ([this] (const String& url) { return getResource (url); });

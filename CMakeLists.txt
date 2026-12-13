@@ -9,8 +9,12 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 endif()
-if(NOT CMAKE_BUILD_TYPE)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
+endif()
+if(MSVC)
+  # some sources contain UTF-8 text (e.g. Greek UI strings)
+  add_compile_options(/utf-8)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -29,7 +33,11 @@ set(CK_SOURCES
   util_buffers.cpp util_console.cpp util_math.cpp util_platforms.cpp util_string.cpp
   util_thread.cpp util_opsc.cpp util_serial.cpp util_hid.cpp uana_xform.cpp uana_extract.cpp
   lo/address.c lo/blob.c lo/bundle.c lo/message.c lo/method.c lo/pattern_match.c
-  lo/send.c lo/server.c lo/server_thread.c lo/timetag.c)
+  lo/send.c lo/server.c lo/timetag.c)
+if(NOT WIN32)
+  # uses pthreads; ChucK's own Visual Studio project leaves it out too
+  list(APPEND CK_SOURCES lo/server_thread.c)
+endif()
 list(TRANSFORM CK_SOURCES PREPEND "${CK}/")
 add_library(chuck_core STATIC ${CK_SOURCES})
 target_include_directories(chuck_core PUBLIC "${CK}" "${CK}/lo")
@@ -41,8 +49,9 @@ if(APPLE)
     "-framework IOKit" "-framework Carbon" "-framework AppKit" "-framework Foundation"
     "-F/System/Library/PrivateFrameworks" "-weak_framework MultitouchSupport")
 elseif(WIN32)
-  target_compile_definitions(chuck_core PUBLIC __PLATFORM_WIN32__ __WINDOWS_MM__ _CRT_SECURE_NO_WARNINGS)
-  target_link_libraries(chuck_core PUBLIC winmm ws2_32 iphlpapi dsound dinput8 dxguid)
+  # the same defines as ChucK's Visual Studio project (src/visual-studio/chuck.vcxproj), plus MIDI
+  target_compile_definitions(chuck_core PUBLIC WIN32 __PLATFORM_WIN32__ __WINDOWS_MODERN__ __WINDOWS_MM__ _CRT_SECURE_NO_WARNINGS)
+  target_link_libraries(chuck_core PUBLIC winmm ws2_32 wsock32 iphlpapi dsound dinput8 dxguid)
 endif()
 if(NOT MSVC)
   # ChucK's code produces many warnings: they are not ours
@@ -57,6 +66,10 @@ endif()
 add_library(chudio_engine STATIC src/ChuckEngine.cpp)
 target_include_directories(chudio_engine PUBLIC src)
 target_link_libraries(chudio_engine PUBLIC chuck_core)
+if(WIN32)
+  # <windows.h> must not define min/max macros (std::max etc. in our code)
+  target_compile_definitions(chudio_engine PUBLIC NOMINMAX)
+endif()
 
 # Tests without an audio device (runs the VM by hand)
 add_executable(engine_test tests/engine_test.cpp)
@@ -71,6 +84,12 @@ if(NOT BUILD_APP)
 endif()
 add_subdirectory(deps/JUCE EXCLUDE_FROM_ALL)
 
+# Windows: the WebView2 NuGet package (static loader), downloaded by scripts/setup.ps1
+# into deps/webview2. Without it JUCE looks in the user's NuGet folder.
+if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/deps/webview2")
+  set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/deps/webview2")
+endif()
+
 juce_add_gui_app(Chudio
   PRODUCT_NAME "Chudio"
   COMPANY_NAME "Chudio"
@@ -78,6 +97,7 @@ juce_add_gui_app(Chudio
   # the Chudio icon; JUCE makes .icns / .ico from it
   ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/logo.png"
   ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/logo-small.png"
+  NEEDS_WEBVIEW2 TRUE   # Windows: link WebView2 statically (JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING)
   MICROPHONE_PERMISSION_ENABLED TRUE
   MICROPHONE_PERMISSION_TEXT "Chudio uses the audio input (adc).")
 target_sources(Chudio PRIVATE src/Main.cpp src/MainComponent.cpp)

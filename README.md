@@ -139,8 +139,18 @@ scripts/run.sh        # opens the app (--dev: loads the project's web/ folder)
 For a quick setup from local copies: `LOCAL_DEPS=/path/to/deps scripts/setup.sh`.
 
 ### Windows (not tested yet)
-The CMake setup is written for Windows (MSVC). WebView2 needs the NuGet package
-`Microsoft.Web.WebView2` (see the JUCE documentation on `JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING`).
+Requirements: Git, Python 3 and Visual Studio 2022 (or the Build Tools) with "Desktop development with C++".
+In PowerShell, from the project folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1   # cmake in .venv, ChucK, JUCE, Monaco, WebView2 (NuGet)
+powershell -ExecutionPolicy Bypass -File scripts\test.ps1    # engine tests, no audio device
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1   # -> build-win-x64\Chudio_artefacts\Release\Chudio.exe
+powershell -ExecutionPolicy Bypass -File scripts\run.ps1     # opens the app (-Dev: loads the project's web\ folder)
+```
+
+- The WebView2 SDK is downloaded into `deps\webview2` and linked statically; the WebView2 runtime ships with Windows 10/11.
+- x64 by default (`build.ps1 -Arch ARM64` for a native ARM64 build). Chugins such as ChuGL must match the app's architecture.
 
 ## Architecture
 
