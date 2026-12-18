@@ -83,6 +83,7 @@ button.link { border: 0; padding: 0 4px; color: var(--muted); font-size: 11px; }
 .ctl-head { display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; }
 .ctl-hslider .ctl-head, .ctl-number .ctl-head { justify-content: space-between; }
 .ctl-name { font-size: 11px; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctl-map { color: var(--muted); }
 .ctl-val { font-size: 11px; color: var(--text); font-variant-numeric: tabular-nums; }
 .gear { border: 0; padding: 0 3px; font-size: 11px; color: var(--muted); visibility: hidden; }
 .ctl:hover .gear { visibility: visible; }
@@ -152,6 +153,9 @@ button.link { border: 0; padding: 0 4px; color: var(--muted); font-size: 11px; }
 .gear-pop .range { display: flex; gap: 6px; margin-top: 8px; }
 .gear-pop label { font-size: 11px; color: var(--muted); flex: 1; }
 .gear-pop label input { width: 100%; }
+.gear-pop .chk { display: flex; align-items: center; gap: 5px; margin-top: 8px; }
+.gear-pop .chk input { width: auto; margin: 0; }
+.gear-pop .map-info { margin-top: 4px; font: 11px var(--mono); color: var(--text2); line-height: 1.5; word-break: break-all; }
 .gear-pop .row { display: flex; justify-content: space-between; margin-top: 8px; }
 #meters { display: flex; gap: 4px; height: 10px; flex-direction: column; height: auto; }
 .meter { height: 6px; border-radius: 3px; background: var(--sel); overflow: hidden; }

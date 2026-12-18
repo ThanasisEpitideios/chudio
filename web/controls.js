@@ -15,6 +15,8 @@
 //   global float cutoff;   // knob 20..8000
 // Floats glide to a new value (default 20 ms, "smooth 50" in the comment or ⚙; "smooth 0": at once),
 // sample by sample in the VM, like Pd's line~: a dragged slider does not click.
+// WebChucK style: when the code scales a global, as in "(v * 900) + 100 => s.freq;", the control
+// still sends v (0..1 by default) but shows the result (100..1000) and the target (mapping.js).
 // The .ck code stays plain ChucK.
 (function () {
 'use strict';
@@ -89,7 +91,13 @@ window.Controls = function ({ box, emit, codeTexts }) {
     return out;
   }
 
-  function config(g, hint) {
+  // expressions of a float/int global in the code: "1000 * v => s.freq" (mapping.js)
+  // other globals in the expression ("v * base") are read live: the value on screen, else the VM's
+  const valueOf = (n) => { const c = live.get(n); if (c) return c.value; const x = list.find((g) => g.name === n); return x ? x.value : 0; };
+  const mapsOf = (g, texts) => ((g.type === 'float' || g.type === 'int') && window.ChuckMapping
+    ? window.ChuckMapping.find(texts, g.name, g.type, valueOf) : []);
+
+  function config(g, hint, maps) {
     const u = user[g.name] || {};
     const forms = FORMS[g.type];
     const binary = g.type === 'int[]' && g.value.every((x) => x === 0 || x === 1);
@@ -112,7 +120,9 @@ window.Controls = function ({ box, emit, codeTexts }) {
     const max = u.max ?? (hint && hint.max) ?? gs.max;
     // floats glide to a new value in `smooth` ms (as Pd's line~), so a dragged slider does not click
     const smooth = g.type === 'float' ? Math.max(0, u.smooth ?? (hint && hint.smooth) ?? DEFAULT_SMOOTH) : 0;
-    return { form, min, max: max === min ? min + 1 : max, hidden: !!u.hidden, smooth };
+    maps = maps || [];
+    const map = maps.length && !u.raw && ['hslider', 'vslider', 'knob', 'number'].includes(form) ? maps[0] : null;
+    return { form, min, max: max === min ? min + 1 : max, hidden: !!u.hidden, smooth, map, maps };
   }
 
   function setUser(name, patch) {
@@ -138,6 +148,12 @@ window.Controls = function ({ box, emit, codeTexts }) {
     for (const g of list) {
       const c = live.get(g.name);
       if (c && !c.dragging && now > c.busyUntil && !sameVal(c.value, g.value)) c.update(g.value, false);
+    }
+    // a control whose result uses other globals: show it again when they change
+    for (const c of live.values()) {
+      if (!c.deps || !c.deps.length || c.dragging) continue;
+      const d = JSON.stringify(c.deps.map(valueOf));
+      if (d !== c.depSig) { c.depSig = d; c.update(c.value, false); }
     }
     showPlayheads();
   }
@@ -254,6 +270,8 @@ window.Controls = function ({ box, emit, codeTexts }) {
       return;
     }
     const hs = hints();
+    const texts = codeTexts();
+    const cfgOf = (g) => config(g, hs.get(g.name), mapsOf(g, texts));
     // order: as declared in the code of the open files, then alphabetical
     const pos = new Map();
     let base = 0;
@@ -281,11 +299,11 @@ window.Controls = function ({ box, emit, codeTexts }) {
     for (const g of visible) {
       if (placed.has(g.name) || playheads.has(g.name)) continue;
       const grp = groupOf.get(g.name);
-      if (!grp) { grid.appendChild(make(g, config(g, hs.get(g.name)))); continue; }
+      if (!grp) { grid.appendChild(make(g, cfgOf(g))); continue; }
       // a group: one box with the shared size, at the place of its first array
       const members = visible.filter((x) => grp.names.includes(x.name));
       const gel = makeGroup(grp, members);
-      for (const x of members) { placed.add(x.name); gel.appendChild(make(x, config(x, hs.get(x.name)))); }
+      for (const x of members) { placed.add(x.name); gel.appendChild(make(x, cfgOf(x))); }
       grid.appendChild(gel);
     }
     box.appendChild(grid);
@@ -306,7 +324,14 @@ window.Controls = function ({ box, emit, codeTexts }) {
     const c = { value: g.value, busyUntil: 0, dragging: false };
     live.set(g.name, c);
     const decl = isArr(g.type) ? `global ${g.type.slice(0, -2)} ${esc(g.name)}[${g.size ?? g.value.length}]` : `global ${g.type} ${esc(g.name)}`;
-    const head = `<div class="ctl-head"><span class="ctl-name" title="${decl}">${esc(g.name)}</span>` +
+    // a mapping from the code: the control shows m.f(v) and the target, and still sends v
+    const m = cfg.map;
+    const shown = (v) => (m ? fmt(m.f(v), m.f(cfg.min), m.f(cfg.max), false) + (m.unit ? ' ' + m.unit : '') : fmt(v, cfg.min, cfg.max, isInt));
+    if (m) { c.deps = m.globals; c.depSig = JSON.stringify(m.globals.map(valueOf)); }
+    const mapTitle = m ? cfg.maps.map((x) => `${x.expr} => ${x.target}`).join('\n') : '';
+    const short = m ? m.target.split('.').pop() : '';
+    const head = `<div class="ctl-head"><span class="ctl-name" title="${decl}${m ? '\n' + esc(mapTitle) : ''}">${esc(g.name)}` +
+      (m ? `<span class="ctl-map"> → ${esc(short)}</span>` : '') + `</span>` +
       (isArr(g.type) ? `<span class="ctl-val arr-val"></span><span class="arr-size">` +
         `<button class="sz minus" title="${t('ctl.arr.minus')}">−</button><span class="n">${g.value.length}</span>` +
         `<button class="sz plus" title="${t('ctl.arr.plus')}">+</button></span>` : '') +
@@ -327,7 +352,8 @@ window.Controls = function ({ box, emit, codeTexts }) {
           const n = Math.min(1, Math.max(0, norm(v))) * 100;
           if (vert) { fill.style.height = n + '%'; thumb.style.bottom = n + '%'; }
           else { fill.style.width = n + '%'; thumb.style.left = n + '%'; }
-          val.textContent = fmt(v, cfg.min, cfg.max, isInt);
+          val.textContent = shown(v);
+          if (m) val.title = `${g.name} = ${fmt(v, cfg.min, cfg.max, isInt)}`;
           if (s) send(c, g.name, v, cfg.smooth);
         };
         drag(bar, c, (ev) => {
@@ -348,7 +374,8 @@ window.Controls = function ({ box, emit, codeTexts }) {
           a.setAttribute('d', n > 0.001 ? arc(135, ang, 23) : '');
           ptr.setAttribute('x1', 28 + 6 * Math.cos(rad)); ptr.setAttribute('y1', 28 + 6 * Math.sin(rad));
           ptr.setAttribute('x2', 28 + 14 * Math.cos(rad)); ptr.setAttribute('y2', 28 + 14 * Math.sin(rad));
-          val.textContent = fmt(v, cfg.min, cfg.max, isInt);
+          val.textContent = shown(v);
+          if (m) val.title = `${g.name} = ${fmt(v, cfg.min, cfg.max, isInt)}`;
           if (s) send(c, g.name, v, cfg.smooth);
         };
         drag(svg, c, (ev, st) => clampQ(st.v + (st.y - ev.clientY) * (cfg.max - cfg.min) / (ev.shiftKey ? 800 : 160)), false, cfg, clampQ);
@@ -357,8 +384,19 @@ window.Controls = function ({ box, emit, codeTexts }) {
       case 'number': {
         el.innerHTML = head + `<input type="number" step="${isInt ? 1 : 'any'}">`;
         const inp = el.querySelector('input');
-        c.update = (v, s) => { c.value = v; if (document.activeElement !== inp) inp.value = isInt ? Math.round(v) : +v.toFixed(4); if (s) send(c, g.name, v, cfg.smooth); };
-        inp.onchange = () => { const v = isInt ? Math.round(+inp.value) : +inp.value; if (!isNaN(v)) c.update(v, true); };
+        c.update = (v, s) => {
+          c.value = v;
+          if (document.activeElement !== inp) inp.value = m ? +m.f(v).toFixed(4) : isInt ? Math.round(v) : +v.toFixed(4);
+          if (m) inp.title = `${m.unit ? m.unit + ", " : ""}${g.name} = ${+(+v).toFixed(4)}`;
+          if (s) send(c, g.name, v, cfg.smooth);
+        };
+        inp.onchange = () => {
+          let v = isInt ? Math.round(+inp.value) : +inp.value;
+          // with a mapping you type the result: v is found from it (a linear one has no range limits)
+          if (m && !isNaN(+inp.value)) v = m.linear ? window.ChuckMapping.invert(m, +inp.value, -Infinity, Infinity, isInt)
+            : window.ChuckMapping.invert(m, +inp.value, cfg.min, cfg.max, isInt);
+          if (v !== null && !isNaN(v) && isFinite(v)) c.update(v, true); else c.update(c.value, false);
+        };
         inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); };
         break;
       }
@@ -547,6 +585,11 @@ window.Controls = function ({ box, emit, codeTexts }) {
       `<div class="seg">${forms.map((f) => `<button data-f="${f}" class="${f === cfg.form ? 'on' : ''}">${FORM_LABEL(f)}</button>`).join('')}</div>` +
       (hasRange ? `<div class="range"><label>min <input type="number" step="any" class="mn" value="${cfg.min}"></label>` +
         `<label>max <input type="number" step="any" class="mx" value="${cfg.max}"></label></div>` : '') +
+      (cfg.maps.length && ['hslider', 'vslider', 'knob', 'number'].includes(cfg.form)
+        ? `<label class="chk"><input type="checkbox" class="mp"${cfg.map ? ' checked' : ''}> ${t('ctl.map')}</label>` +
+          `<div class="map-info">${cfg.maps.map((x) => `${esc(x.expr)} => ${esc(x.target)}`).join('<br>')}` +
+          (cfg.map && hasRange ? `<br>${t('ctl.map.range')} ${fmt(cfg.map.f(cfg.min), cfg.map.f(cfg.min), cfg.map.f(cfg.max))} .. ${fmt(cfg.map.f(cfg.max), cfg.map.f(cfg.min), cfg.map.f(cfg.max))}${cfg.map.unit ? ' ' + cfg.map.unit : ''}` : '') + `</div>`
+        : '') +
       (g.type === 'float' ? `<div class="range"><label>${t('ctl.smooth')} <input type="number" min="0" step="1" class="sm" value="${cfg.smooth}"> ms</label></div>` : '') +
       (isArr(g.type) ? (() => {
         const cur = groupOf.has(g.name) ? groupOf.get(g.name).id : '';
@@ -562,6 +605,8 @@ window.Controls = function ({ box, emit, codeTexts }) {
       if (!isNaN(mn) && !isNaN(mx) && mx > mn) { openGear = null; setUser(g.name, { min: mn, max: mx }); }
     };
     pop.querySelectorAll('.range input.mn, .range input.mx').forEach((i) => { i.onchange = apply; i.onkeydown = (e) => { if (e.key === 'Enter') apply(); }; });
+    const mp = pop.querySelector('.mp');
+    if (mp) mp.onchange = () => { openGear = null; setUser(g.name, { raw: mp.checked ? undefined : true }); };
     const sm = pop.querySelector('.sm');
     if (sm) {
       const applySm = () => { const v = +sm.value; if (!isNaN(v) && v >= 0) { openGear = null; setUser(g.name, { smooth: v }); } };

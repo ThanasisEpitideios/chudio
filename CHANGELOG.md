@@ -3,6 +3,18 @@
 What changed in each version of Chudio. The version number is in `CMakeLists.txt`
 (`project(chudio VERSION ...)`); each version has a git tag (`v0.2.0`).
 
+## Unreleased
+
+### Controls panel
+- **WebChucK-style scaling**: for `(v * 900) + 100 => s.freq;` a control shows `v → freq` and the
+  result (100..1000) but still sends 0..1 to `v`. In the `number` form you type the result.
+  Linear expressions, a few `Std`/`Math` functions (`mtof`, `dbtorms`, `pow`, ...) and variables
+  with one constant value (`1000 => float r; v + r => ...`) are read; other globals in the
+  expression (`v * r * p`) are read live, so the result follows them; durations too
+  (`(1 + p * 100)::samp => now` shows `51 samp`);
+  ⚙ lists them and can switch the display back to the raw value (`web/mapping.js`,
+  tests in `tests/mapping_test.js`).
+
 ## 0.3.0 (2026-12-14)
 
 ### Controls panel

@@ -55,6 +55,17 @@ Float controls glide to a new value (20 ms, like Pd's `line~`), so dragging a sl
 Change it in ⚙ or in the comment: `// knob 0..1 smooth 50` (`smooth 0`: at once).
 Read the control often in the code (e.g. `1::ms => now`) to hear the glide smoothly.
 
+- **Scaling in the code (WebChucK style)**: in WebChucK a slider is always 0..1 and the code
+  scales it, e.g. `(v * 900) + 100 => s.freq;`. Chudio reads such expressions and shows the
+  result and its target (`v → freq  550`), while the control still sends 0..1 to `v`, so the code
+  behaves the same everywhere. Numbers, `+ - * / %` and `Std.mtof`, `Std.dbtorms`, `Math.pow`
+  and similar functions are understood, and so are variables with one constant value
+  (`1000 => float r; v + r => s.phase;`). Other globals are read live: for `v * r * p => s.phase;`
+  the result follows the current value of `p`. Durations work too: `(1 + p * 100)::samp => now;`
+  shows `p → now  51 samp` (one unit per expression). A variable that changes (assigned again, `+=>`,
+  `++`) is not constant, and such an expression is left alone. In the
+  `number` form you type the result (550) and Chudio finds `v`. ⚙ shows the expressions and can
+  turn this off.
 - **Form and range** (min/max) are changed from each control's ⚙, which can also hide or restore it. Settings are stored per global name.
 - **Optional comment** on the declaration line: a form (`knob`, `vslider`, `hslider`, `toggle`, `button`, `number`; for arrays `boxes`, `steps`, `pads`, `text` and `group <name>`; `playhead <group>` on an int) and a range `min..max`, e.g. `// vslider 0..1`. It is only a comment, so the code stays portable. Changes made from ⚙ take precedence.
 - **Arrays** change while the code plays: no Replace, and the pattern does not start over
@@ -195,6 +206,8 @@ assets/             the app icon (logo.png) and the README logo
 - Replace is "remove + add" (new shred id), not miniAudicle's CK_MSG_REPLACE. It stops the tab's shred
   (and what it sporked) only if it still belongs to the same file: ChucK reuses ids from 1
   when no shred is left, so an old id may now belong to another script. In that case Replace becomes Add.
+- A `while (true)` that never advances time (no `=> now`, or `0::samp => now`) freezes the VM, as in
+  miniAudicle and WebChucK; stopping the VM then freezes Chudio too.
 - Not there yet: spectrum (FFT), MIDI/HID settings, VST plugins, controls for `global string` and associative arrays.
 
 ## Credits
