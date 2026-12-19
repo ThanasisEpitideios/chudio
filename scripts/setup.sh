@@ -1,30 +1,22 @@
 #!/usr/bin/env bash
-# Downloads the dependencies (deps): cmake/ninja in a venv, ChucK source, JUCE, Monaco editor.
+# Downloads the dependencies: cmake/ninja in a venv, the git submodules deps/chuck and deps/JUCE,
+# and the Monaco editor.
 # Idempotent: anything already there is skipped.
-#
-# For a quick setup from local copies (e.g. another project's deps):
-#   LOCAL_DEPS=/path/to/chuck_vst_loader/deps scripts/setup.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CHUCK_TAG="${CHUCK_TAG:-chuck-1.5.5.9}"
-JUCE_TAG="${JUCE_TAG:-9.0.6}"
 MONACO_VERSION="${MONACO_VERSION:-0.52.2}"
-mkdir -p "$ROOT/deps"
 
 if [ ! -x "$ROOT/.venv/bin/cmake" ]; then
   python3 -m venv "$ROOT/.venv"
   "$ROOT/.venv/bin/pip" install -q cmake ninja
 fi
 
-clone() { # url tag dir name
-  if [ -d "$3/.git" ]; then return; fi
-  local src="$1"
-  if [ -n "${LOCAL_DEPS:-}" ] && [ -d "$LOCAL_DEPS/$4/.git" ]; then src="file://$LOCAL_DEPS/$4"; fi
-  echo "clone $4 ($2) from $src"
-  git -c advice.detachedHead=false clone -q --depth 1 --branch "$2" "$src" "$3"
-}
-clone https://github.com/ccrma/chuck.git "$CHUCK_TAG" "$ROOT/deps/chuck" chuck
-clone https://github.com/juce-framework/JUCE.git "$JUCE_TAG" "$ROOT/deps/JUCE" JUCE
+if ! git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  echo "setup: not a git clone (the GitHub ZIP does not contain the submodules): use git clone" >&2
+  exit 1
+fi
+# The pinned commits are recorded in the repo
+git -C "$ROOT" submodule update --init --depth 1 --jobs 2 deps/chuck deps/JUCE
 
 # Monaco editor (VS Code's editor): only the min/vs folder, no npm
 MONACO_DIR="$ROOT/web/vendor/monaco"

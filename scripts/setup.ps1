@@ -1,14 +1,11 @@
-# Downloads the dependencies (deps): cmake in a venv, ChucK source, JUCE, Monaco editor,
+# Downloads the dependencies: cmake in a venv, the git submodules deps/chuck and deps/JUCE, the Monaco editor,
 # and the WebView2 NuGet package (static loader, needed by JUCE's WebView2 backend).
 # Idempotent: anything already there is skipped.
 #   powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 . "$PSScriptRoot\common.ps1"
-$ChuckTag   = if ($env:CHUCK_TAG)      { $env:CHUCK_TAG }      else { 'chuck-1.5.5.9' }
-$JuceTag    = if ($env:JUCE_TAG)       { $env:JUCE_TAG }       else { '9.0.6' }
 $Monaco     = if ($env:MONACO_VERSION) { $env:MONACO_VERSION } else { '0.52.2' }
 # the version JUCE's FindWebView2.cmake suggests
 $WebView2   = if ($env:WEBVIEW2_VERSION) { $env:WEBVIEW2_VERSION } else { '1.0.3485.44' }
-New-Item -ItemType Directory -Force "$Root\deps" | Out-Null
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with the progress bar
 
 if (-not (Test-Path $VenvCmake)) {
@@ -17,15 +14,12 @@ if (-not (Test-Path $VenvCmake)) {
     & "$Root\.venv\Scripts\pip.exe" install -q cmake
 }
 
-function Clone($url, $tag, $dir) {
-    if (-not (Test-Path "$dir\.git")) {
-        Write-Host "clone $url ($tag)"
-        git -c advice.detachedHead=false clone -q --depth 1 --branch $tag $url $dir
-        if ($LASTEXITCODE -ne 0) { throw "git clone $url" }
-    }
+if (-not (Test-Path "$Root\.git")) {
+    throw 'not a git clone (the GitHub ZIP does not contain the submodules): use git clone'
 }
-Clone https://github.com/ccrma/chuck.git $ChuckTag "$Root\deps\chuck"
-Clone https://github.com/juce-framework/JUCE.git $JuceTag "$Root\deps\JUCE"
+# The pinned commits are recorded in the repo
+git -C $Root submodule update --init --depth 1 --jobs 2 deps/chuck deps/JUCE
+if ($LASTEXITCODE -ne 0) { throw 'git submodule update' }
 
 # Monaco editor (VS Code's editor): only the min/vs folder, no npm. tar.exe ships with Windows 10+.
 $monacoDir = "$Root\web\vendor\monaco"

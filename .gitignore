@@ -1,4 +1,4 @@
-deps/
+deps/webview2/
 build/
 .venv/
 web/vendor/

@@ -1,0 +1,8 @@
+[submodule "deps/chuck"]
+	path = deps/chuck
+	url = https://github.com/ccrma/chuck.git
+	shallow = true
+[submodule "deps/JUCE"]
+	path = deps/JUCE
+	url = https://github.com/juce-framework/JUCE.git
+	shallow = true

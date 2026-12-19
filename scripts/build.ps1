@@ -7,7 +7,7 @@
 param([Parameter(Position = 0, ValueFromRemainingArguments)] [string[]]$Targets,
       [string]$Arch = 'x64', [string]$Config = 'Release')
 . "$PSScriptRoot\common.ps1"
-if (-not (Test-Path "$Root\deps\JUCE") -or -not (Test-Path "$Root\deps\webview2")) { & "$PSScriptRoot\setup.ps1" }
+if (-not (Test-Path "$Root\deps\JUCE\CMakeLists.txt") -or -not (Test-Path "$Root\deps\chuck\src\core") -or -not (Test-Path "$Root\deps\webview2")) { & "$PSScriptRoot\setup.ps1" }
 $cmake = Get-Cmake
 $build = Get-BuildDir $Arch
 if (-not $Targets) { $Targets = @('Chudio', 'chudio_web', 'engine_test') }

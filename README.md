@@ -152,13 +152,26 @@ On Windows, Ctrl instead of ⌘.
 ## Build
 
 ```bash
+git clone https://github.com/ThanasisEpitideios/chudio.git
+cd chudio
+```
+
+ChucK and JUCE are git submodules in `deps/`, pinned to exact versions. `setup` (below) fetches them, so
+`--recurse-submodules` is not necessary. GitHub's "Download ZIP" does not contain them: use `git clone`.
+
+| submodule | version | used for |
+|---|---|---|
+| [chuck](https://github.com/ccrma/chuck) | chuck-1.5.5.9 | the ChucK VM inside the app |
+| [JUCE](https://github.com/juce-framework/JUCE) | 9.0.6 | audio, windows, WebView |
+
+### macOS
+
+```bash
 scripts/setup.sh      # cmake/ninja in .venv, ChucK 1.5.5.9, JUCE 9.0.6, Monaco 0.52.2
 scripts/build.sh      # → build/Chudio_artefacts/Release/Chudio.app
 scripts/test.sh       # engine tests without an audio device: ends with "failures: 0"
 scripts/run.sh        # opens the app (--dev: loads the project's web/ folder)
 ```
-
-For a quick setup from local copies: `LOCAL_DEPS=/path/to/deps scripts/setup.sh`.
 
 ### Windows
 Tested on Windows 11 x64 with Visual Studio 2022: setup, build and `test.ps1` (`failures: 0`) work, and the app opens.
