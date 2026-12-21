@@ -11,6 +11,17 @@ void setMacAppearance (int mode)
     [NSApp setAppearance:a];
 }
 
+std::vector<std::string> macDroppedFiles()
+{
+    std::vector<std::string> paths;
+    NSPasteboard* board = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    NSArray* urls = [board readObjectsForClasses:@[[NSURL class]]
+                                         options:@{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }];
+    for (NSURL* url in urls)
+        if (const char* path = [[url path] UTF8String]) paths.push_back (path);
+    return paths;
+}
+
 void* macAppDelegate()
 {
     return (__bridge void*) [NSApp delegate];

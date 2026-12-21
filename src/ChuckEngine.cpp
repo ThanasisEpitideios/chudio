@@ -250,45 +250,89 @@ ChuckEngine::CompileResult ChuckEngine::add (const std::string& code, const std:
     return r;
 }
 
+// removes from the scene everything that is not the initial light or the camera
+static const char* kClearScene =
+    "GG.scene() @=> GScene scene;\n"
+    "for (scene.numChildren() - 1 => int j; j >= 0; j--)\n"
+    "{\n"
+    "    scene.child(j) @=> GGen c;\n"
+    "    if (c != scene.light() && c != GG.camera()) c.detachParent();\n"
+    "}\n";
+
+// a shred for `code`, ready for a CK_MSG_ADD / CK_MSG_REPLACE (as Chuck_VM::spork() makes it)
+static Chuck_VM_Shred* makeShred (Chuck_VM* vm, Chuck_VM_Code* code)
+{
+    auto* shred = new Chuck_VM_Shred;
+    shred->vm_ref = vm;
+    shred->initialize (code);
+    shred->name = CHUCK_CODE_LITERAL_SIGNIFIER;   // the console and the shred list put in the file name
+    shred->base_ref = shred->mem;
+    return shred;
+}
+
 ChuckEngine::CompileResult ChuckEngine::replace (uint64_t shredId, const std::string& code,
                                                  const std::string& path, const std::string& args,
-                                                 bool clearScene)
+                                                 bool clearScene, const std::string& owner)
 {
-    // does the shred still belong to this file? (checked before add, which may reuse the same id)
-    bool owned = ownsShred (shredId, path);
-    if (clearScene && owned && m_chuck)
+    // does the shred still belong to this file? If not, a plain add
+    if (! m_chuck || isKeeper (shredId) || ! ownsShred (shredId, owner.empty() ? path : owner))
+        return add (code, path, args);
+
+    // compile only (no spork): if it fails, the old shred keeps running
+    CompileResult r;
+    size_t before;
     {
-        // compile only first (no spork): if it fails, the old shred keeps running
-        CompileResult r;
-        size_t before;
+        std::lock_guard<std::mutex> lock (m_consoleMutex);
+        before = m_console.size();
+    }
+    std::string name = path.empty() ? std::string ("untitled") : path.substr (path.find_last_of ("/\\") + 1);
+    r.ok = m_chuck->compileCode (code, args, 0, FALSE, nullptr, path);
+    {
+        std::lock_guard<std::mutex> lock (m_consoleMutex);
+        if (m_console.size() > before)
         {
-            std::lock_guard<std::mutex> lock (m_consoleMutex);
-            before = m_console.size();
-        }
-        if (! m_chuck->compileCode (code, args, 0, FALSE, nullptr, path))
-        {
-            std::lock_guard<std::mutex> lock (m_consoleMutex);
             static const std::string anon = "<compiled.code>";
-            std::string name = path.substr (path.find_last_of ("/\\") + 1);
             for (size_t pos; (pos = m_console.find (anon, before)) != std::string::npos;)
                 m_console.replace (pos, anon.size(), name);
             r.errors = m_console.substr (before);
-            return r;
         }
-        // VM messages run in order: remove, clear, new shred
-        remove (shredId);
-        clearChuglScene();
-        r = add (code, path, args);
-        r.replaced = r.ok;
-        return r;
     }
-    // compile first: if it fails, the old shred keeps running
-    CompileResult r = add (code, path, args);
-    if (r.ok && owned && std::find (r.shredIds.begin(), r.shredIds.end(), shredId) == r.shredIds.end())
+    if (! r.ok) return r;
+
+    auto* vm = m_chuck->vm();
+    auto* shred = makeShred (vm, m_chuck->compiler()->output());
+    std::string file;
+    extract_args ("code:" + args, file, shred->args);
+
+    // Both steps are VM messages, which run in order: clear the scene, then replace
+    // (a spork request could run after the replace and clear the new shred's objects).
+    if (clearScene && m_keeperOn && m_chuck->compileCode (kClearScene, "", 0, FALSE, nullptr, "[chugl]"))
     {
-        remove (shredId);
-        r.replaced = true;
+        auto* msg = new Chuck_Msg;   // the VM deletes it
+        msg->type = CK_MSG_ADD;
+        msg->shred = makeShred (vm, m_chuck->compiler()->output());
+        msg->shred->xid = vm->next_id();
+        {
+            std::lock_guard<std::mutex> lock (m_statusMutex);
+            m_names[(uint64_t) msg->shred->xid] = { "[chugl]", "[chugl]", std::chrono::steady_clock::now() };
+        }
+        vm->queue_msg (msg);
     }
+
+    {
+        std::lock_guard<std::mutex> lock (m_statusMutex);
+        m_names[shredId] = { name, path, std::chrono::steady_clock::now() };
+    }
+    // like miniAudicle: the new shred takes the id of the old one
+    auto* msg = new Chuck_Msg;
+    msg->type = CK_MSG_REPLACE;
+    msg->param = (t_CKUINT) shredId;
+    msg->shred = shred;
+    msg->alwaysAdd = TRUE;   // the old shred may have ended in the meantime
+    vm->queue_msg (msg);
+
+    r.shredIds.push_back (shredId);
+    r.replaced = true;
     return r;
 }
 
@@ -316,15 +360,6 @@ bool ChuckEngine::remove (uint64_t shredId, const std::string& path)
     m_chuck->vm()->queue_msg (msg);
     return true;
 }
-
-// removes from the scene everything that is not the initial light or the camera
-static const char* kClearScene =
-    "GG.scene() @=> GScene scene;\n"
-    "for (scene.numChildren() - 1 => int j; j >= 0; j--)\n"
-    "{\n"
-    "    scene.child(j) @=> GGen c;\n"
-    "    if (c != scene.light() && c != GG.camera()) c.detachParent();\n"
-    "}\n";
 
 static const char* kWindowed = "GWindow.windowed();\n";
 

@@ -46,7 +46,7 @@ public:
         bool ok = false;
         std::vector<uint64_t> shredIds;
         std::string errors;  // whatever the compiler printed
-        bool replaced = false;   // (replace) the old shred was stopped
+        bool replaced = false;   // (replace) the new shred took the place of the old one
     };
 
     ChuckEngine();
@@ -73,13 +73,15 @@ public:
 
     // (UI thread) shreds
     CompileResult add (const std::string& code, const std::string& path, const std::string& args = "");
+    // replace: the new shred takes the id of the old one, as in miniAudicle.
     // ChucK reuses ids from 1 when no shred is left, so an old id may
     // now belong to another script. replace/remove with a path stop the shred only if
     // it comes from the same file; otherwise replace is a plain add.
-    // clearScene (ChuGL): stops the old shred first, clears the scene, then starts the new one
+    // owner: the path the running shred was added with, if the file was saved under a new one since.
+    // clearScene (ChuGL): clears the scene between the old and the new shred
     // (ChuGL objects stay in the scene when the shred that made them stops)
     CompileResult replace (uint64_t shredId, const std::string& code, const std::string& path,
-                           const std::string& args = "", bool clearScene = false);
+                           const std::string& args = "", bool clearScene = false, const std::string& owner = "");
     bool remove (uint64_t shredId, const std::string& path = "");
     bool ownsShred (uint64_t shredId, const std::string& path);
     std::string pathOf (uint64_t shredId);

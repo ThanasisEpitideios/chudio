@@ -130,20 +130,21 @@ button.link { border: 0; padding: 0 4px; color: var(--muted); font-size: 11px; }
 .ctl-arr .ctl-head .arr-size + .gear { margin-left: 2px; }
 .ctl-arr .steps { display: flex; gap: 2px; height: 90px; margin-top: 4px; cursor: ns-resize; touch-action: none; }
 .ctl-arr .step { flex: 1; min-width: 0; position: relative; background: var(--border); border-radius: 2px; }
-.ctl-arr .step:nth-child(4n+1) { background: var(--border-strong); }
 .ctl-arr .sfill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); border-radius: 2px; opacity: 0.85; }
 .ctl-arr .boxes { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
 .ctl-arr .boxes input { width: 46px; padding: 2px 3px; text-align: center; font-variant-numeric: tabular-nums; }
-.ctl-arr .boxes input:nth-child(4n+1) { border-color: var(--border-strong); }
 .ctl-arr .pads { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
 .ctl-arr .pad { width: 24px; height: 24px; padding: 0; border-radius: 4px; }
-.ctl-arr .pad:nth-child(4n+1) { margin-left: 4px; }
-.ctl-arr .pad:first-child { margin-left: 0; }
 .ctl-arr .pad.on { background: var(--accent); border-color: var(--accent); }
-/* playhead */
-.ctl-arr .step.play { background: var(--border-strong); }
-.ctl-arr .boxes input.play { border-color: var(--accent); }
-.ctl-arr .pad.play { box-shadow: 0 0 0 1px var(--muted); }
+/* pads in a group with steps: one row with the same columns, so each pad is under its step */
+.arr-group:has(.steps) .pads { flex-wrap: nowrap; gap: 2px; }
+.arr-group:has(.steps) .pad { flex: 1; width: auto; min-width: 0; border-radius: 2px; }
+/* playhead: the only element that stands out (no marks every 4: the meter is not known) */
+.ctl-arr .step.play { background: var(--accent-bg); box-shadow: 0 0 0 1px var(--accent); }
+.ctl-arr .step.play .sfill { opacity: 1; }
+.ctl-arr .boxes input.play { border-color: var(--accent); background: var(--accent-bg); }
+.ctl-arr .pad.play { border-color: var(--accent); background: var(--accent-bg); box-shadow: 0 0 0 1px var(--accent); }
+.ctl-arr .pad.on.play { background: var(--accent); box-shadow: 0 0 0 1.5px var(--text); }
 .ctl-arr .arr-text { width: 100%; margin-top: 4px; font-family: var(--mono, monospace); }
 .ctl-arr .arr-text.bad { border-color: #d55; }
 .gear-pop { position: absolute; z-index: 10; top: 18px; left: 0; min-width: 190px; text-align: left; background: var(--bg1); border: 0.5px solid var(--border-strong); border-radius: 8px; padding: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.18); }

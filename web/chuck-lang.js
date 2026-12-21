@@ -80,7 +80,7 @@ window.registerChuck = function (monaco) {
     ['global int', 'global int ${1:name};  ${2:0} => $1;', 'snip.gint'],
     ['global Event', 'global Event ${1:name};', 'snip.gevent'],
     ['while', 'while (${1:true})\n{\n\t$0\n\t${2:10::ms} => now;\n}', 'snip.while'],
-    ['for', 'for (0 => int ${1:i}; $1 < ${2:n}; $1++)\n{\n\t$0\n}', 'for'],
+    ['for', 'for (0 => int ${1:i}; $1 < ${2:1}; $1++)\n{\n\t$0\n}', 'for'],
     ['fun', 'fun ${1:void} ${2:name}(${3})\n{\n\t$0\n}', 'snip.fun'],
     ['spork', 'spork ~ ${1:fn}();', 'snip.spork'],
     ['print', '<<< ${1:"text"}, ${2:""} >>>;', 'snip.print'],
@@ -202,6 +202,61 @@ window.registerChuck = function (monaco) {
     return out.join('\n\n');
   }
 
+  // comments and strings do not declare anything
+  const codeOnly = (text) => text.replace(/\/\/.*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\.|[^"\\])*"/g, ' ');
+  // the names this file declares: variables ("float tb", "SinOsc a, b[4]", "SinOsc @ s", arguments),
+  // functions and classes: name -> { type, kind: 'var' | 'fun' | 'class' }
+  function declaredNames(text) {
+    const code = codeOnly(text), out = new Map();
+    const own = [...code.matchAll(/\bclass\s+([A-Za-z_]\w*)/g)].map((m) => m[1]);
+    for (const n of own) out.set(n, { type: 'class', kind: 'class' });
+    const isType = (n) => types.includes(n) || classes.has(n) || ugens.includes(n) || own.includes(n);
+    const re = /(?<![\w.])([A-Za-z_]\w*)((?:\s*\[\s*\])*)(?:\s+|\s*@\s*|(?<=\])\s*)([A-Za-z_]\w*)/g;
+    let m;
+    while ((m = re.exec(code))) {
+      const [all, type, dims, name] = m;
+      // the second word may be the type of the next pair ("global float x"): look at it again
+      re.lastIndex = m.index + all.length - name.length;
+      if (!isType(type) || isType(name) || keywords.includes(name)) continue;
+      let rest = code.slice(m.index + all.length);
+      const isFn = /^\s*\(/.test(rest) && /\b(?:fun|function)\b[^;{}()]*$/.test(code.slice(0, m.index));
+      const add = (n, d) => { if (!out.has(n)) out.set(n, { type: type + d.replace(/\s+/g, ''), kind: isFn ? 'fun' : 'var' }); };
+      const arr = /^(?:\s*\[[^\]]*\])*/;
+      const size = (r) => '[]'.repeat((arr.exec(r)[0].match(/\[/g) || []).length);
+      add(name, dims + size(rest));
+      // "SinOsc a, b;" (but not the next argument in "int a, float b")
+      for (let n; !isFn && (n = /^((?:\s*\[[^\]]*\])*)\s*,\s*@?\s*([A-Za-z_]\w*)(?=\s*[,;=)\[])/.exec(rest)) && !isType(n[2]);) {
+        rest = rest.slice(n[0].length);
+        add(n[2], size(rest));
+      }
+    }
+    return out;
+  }
+
+  // the counter for a new "for": the first of i, j, k... that no loop around the cursor uses
+  function loopVar(before) {
+    const code = codeOnly(before);
+    const re = /\bfor\s*\(|[(){};]/g, blocks = [];
+    let m, pending = [], header = -1, depth = 0;   // pending: loops whose body has not started yet
+    while ((m = re.exec(code))) {
+      const c = m[0];
+      if (c.startsWith('for')) { header = re.lastIndex; depth = 1; }
+      else if (header >= 0) {
+        if (c === '(') depth++;
+        else if (c === ')' && --depth === 0) {
+          const v = /\b(?:int|float|auto)\s+(\w+)/.exec(code.slice(header, m.index));
+          if (v) pending.push(v[1]);
+          header = -1;
+        }
+      }
+      else if (c === '{') { blocks.push(pending); pending = []; }
+      else if (c === '}') { blocks.pop(); pending = []; }
+      else if (c === ';') pending = [];
+    }
+    const used = new Set([...blocks.flat(), ...pending]);
+    return [...'ijklmn'].find((v) => !used.has(v)) || 'i';
+  }
+
   monaco.languages.registerCompletionItemProvider('chuck', {
     triggerCharacters: ['.'],
     provideCompletionItems(model, position) {
@@ -224,13 +279,24 @@ window.registerChuck = function (monaco) {
           };
         }) };
       }
+      // right after a type ("int ", "SinOsc ") a new name is being written: a list here would
+      // replace it on Tab or Enter (e.g. the counter of the "for" snippet)
+      const decl = /(\w+)?\s*\b(\w+)\s+@?\s*$/.exec(model.getLineContent(position.lineNumber).slice(0, w.startColumn - 1));
+      if (decl && decl[1] !== 'class' && (decl[2] === 'void' || types.includes(decl[2]) || classes.has(decl[2]))) return { suggestions: [] };
       const out = [];
+      // the file's own names first
+      const mine = declaredNames(model.getValue());
+      for (const [name, d] of mine)
+        out.push({ label: { label: name, description: d.type }, insertText: name, range, sortText: '!' + name,
+          kind: d.kind === 'fun' ? K.Function : d.kind === 'class' ? K.Class : K.Variable });
+      const counter = loopVar(model.getValueInRange({ startLineNumber: 1, startColumn: 1,
+        endLineNumber: position.lineNumber, endColumn: w.startColumn }));
       for (const [label, text, doc] of snippets)
-        out.push({ label, kind: K.Snippet, insertText: text, insertTextRules: Rule, documentation: t(doc), range, sortText: '0' + label });
+        out.push({ label, kind: K.Snippet, insertText: label === 'for' ? text.replace('${1:i}', '${1:' + counter + '}') : text, insertTextRules: Rule, documentation: t(doc), range, sortText: '0' + label });
       for (const k of keywords) out.push({ label: k, kind: K.Keyword, insertText: k, range });
       for (const k of builtins) out.push({ label: k, kind: K.Constant, insertText: k, range });
       for (const k of types) out.push({ label: k, kind: K.TypeParameter, insertText: k, range });
-      const names = classes.size ? [...classes.keys()].filter((n) => !types.includes(n)) : ugens;
+      const names = classes.size ? [...classes.keys()].filter((n) => !types.includes(n) && !mine.has(n)) : ugens;
       for (const k of names) {
         const c = classes.get(k);
         out.push({ label: k, kind: K.Class, insertText: k, range, detail: c && c.parent ? `extends ${c.parent}` : undefined,

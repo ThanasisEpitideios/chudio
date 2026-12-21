@@ -141,7 +141,7 @@ int main (int argc, char** argv)
         while (true) { level => s.gain; 1::ms => now; }
     )";
     auto r2 = e.replace (r1.shredIds[0], code2, "/tmp/test1.ck");
-    check ("replace ok", r2.ok && r2.shredIds.size() == 1 && r2.shredIds[0] != r1.shredIds[0]);
+    check ("replace ok", r2.ok && r2.replaced && r2.shredIds.size() == 1 && r2.shredIds[0] == r1.shredIds[0]);
     runFor (e, 0.05);
     peak = runFor (e, 0.2);
     check ("replaced shred sounds 0.25", std::fabs (peak - 0.25f) < 0.02f, std::to_string (peak));
@@ -179,6 +179,41 @@ int main (int argc, char** argv)
         check ("fast replace reports replaced", b.replaced && c.replaced);
         runFor (e, 0.05);
         check ("fast replace leaves one shred", count ("rep.ck") == 1, std::to_string (count ("rep.ck")));
+        check ("replace keeps the shred id", b.shredIds == a.shredIds && c.shredIds == a.shredIds);
+
+        // shreds it sporked stop too, the ids of other scripts stay free
+        e.removeAll();
+        runFor (e, 0.05);
+        const char* parent = "fun void w() { while (true) 1::ms => now; } spork ~ w(); while (true) 1::ms => now;";
+        auto p1 = e.add (parent, "/tmp/par.ck");
+        runFor (e, 0.05);
+        auto p2 = e.replace (p1.shredIds[0], parent, "/tmp/par.ck");
+        auto o2 = e.add (tone, "/tmp/other.ck");
+        runFor (e, 0.05);
+        statusRound (e);
+        check ("replace stops sporked children", e.shreds().size() == 3, std::to_string (e.shreds().size()));
+        check ("another script gets its own id", p2.shredIds == p1.shredIds && o2.shredIds[0] != p1.shredIds[0]);
+
+        // a tab added before it was saved: the shred is known by the old name
+        auto u1 = e.add (tone, "untitled-3.ck");
+        runFor (e, 0.05);
+        auto u2 = e.replace (u1.shredIds[0], tone, "/tmp/saved.ck", "", false, "untitled-3.ck");
+        runFor (e, 0.05);
+        check ("replace after save under a new name", u2.replaced && u2.shredIds == u1.shredIds
+               && count ("untitled-3.ck") == 0 && count ("saved.ck") == 1);
+        auto u3 = e.replace (u2.shredIds[0], tone, "/tmp/saved.ck");
+        runFor (e, 0.05);
+        check ("and again with the new name", u3.replaced && count ("saved.ck") == 1);
+
+        // the shred ended by itself just before the replace: the new one still starts
+        auto s1 = e.add ("1::ms => now;", "/tmp/short.ck");
+        runFor (e, 0.05);
+        auto s2 = e.replace (s1.shredIds[0], tone, "/tmp/short.ck");
+        runFor (e, 0.05);
+        check ("replace of a shred that just ended", s2.ok && count ("short.ck") == 1);
+        auto s3 = e.add (tone, "/tmp/next.ck");
+        runFor (e, 0.05);
+        check ("ids stay unique after it", s3.shredIds[0] != s2.shredIds[0] && count ("next.ck") == 1 && count ("short.ck") == 1);
 
         // ChucK reuses ids from 1 when no shred is left
         e.removeAll();

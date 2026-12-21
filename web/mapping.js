@@ -2,7 +2,8 @@
 // In the WebChucK IDE a slider is always 0..1, and the code scales it:
 //   global float v;
 //   while (true) { (v * 900) + 100 => s.freq; 1::ms => now; }
-// find() looks for such expressions ("expr with v => target") and returns a function of v,
+// find() looks for such expressions ("expr with v => target", or the same as a call,
+// "s.freq(expr with v)") and returns a function of v,
 // so the panel can show the result (100..1000) while it still sends 0..1 to the global.
 // Numbers, the global itself, + - * / % and a few Std/Math functions are understood, and also
 // variables with one constant value ("1000 => float r;"): a variable assigned in more than one place,
@@ -157,10 +158,35 @@ function targetAt(toks, src, k) {
   return { text: decl ? words[1].v : text, decl: decl ? words[1].v : null };
 }
 
-// one step further: "f => s.freq" for a variable f made by "expr => float f"
+// a method call with its "(" at k, e.g. "s.freq(" or "osc[i].freq(": { text: 's.freq', end } with end the
+// index of its ")"; null for anything else (Std / Math functions are part of an expression, not a target)
+function callAt(toks, src, k) {
+  if (toks[k].v !== '(' || !toks[k - 1] || toks[k - 1].k !== 'id' || !toks[k - 2] || toks[k - 2].v !== '.') return null;
+  let s = k - 1;
+  while (toks[s - 1] && toks[s - 1].v === '.') {
+    s -= 2;
+    while (toks[s] && toks[s].v === ']') {            // an array element: back to its "["
+      let depth = 0;
+      for (; s >= 0; s--) if (toks[s].v === ']') depth++; else if (toks[s].v === '[' && --depth === 0) break;
+      s--;
+    }
+    if (!toks[s] || toks[s].k !== 'id') return null;
+  }
+  if (/^(Std|Math|Machine)$/.test(toks[s].v)) return null;
+  let depth = 0, end = k;
+  for (; end < toks.length && !isEnd(toks[end]); end++)
+    if (toks[end].v === '(') depth++; else if (toks[end].v === ')' && --depth === 0) break;
+  if (!toks[end] || toks[end].v !== ')') return null;
+  return { text: src.slice(toks[s].s, toks[k - 1].e).replace(/\s+/g, ''), end };
+}
+
+// one step further: "f => s.freq" or "s.freq(f)" for a variable f made by "expr => float f"
 function followVar(toks, src, v) {
   for (let i = 0; i + 1 < toks.length; i++) {
-    if (toks[i].k !== 'id' || toks[i].v !== v || toks[i + 1].v !== '=>') continue;
+    if (toks[i].k !== 'id' || toks[i].v !== v) continue;
+    const call = i > 0 && toks[i + 1].v === ')' && callAt(toks, src, i - 1);
+    if (call) return call.text;
+    if (toks[i + 1].v !== '=>') continue;
     const prev = toks[i - 1];
     if (prev && !isEnd(prev) && !(prev.k === 'op' && prev.v === ')')) continue;   // v must start the statement
     const t = targetAt(toks, src, i + 1);
@@ -271,18 +297,20 @@ function find(texts, name, type, get) {
     let gm;
     while ((gm = gre.exec(src))) if (gm[2] !== name) env.set(gm[2], { live: true, int: gm[1] === 'int' });
     for (let k = 0; k < toks.length; k++) {
-      if (toks[k].v !== '=>') continue;
-      const s = lhsStart(toks, k);
+      const call = callAt(toks, src, k);
+      if (!call && toks[k].v !== '=>') continue;
+      const s = call ? k + 1 : lhsStart(toks, k);
       if (s === null) continue;                         // the middle of a chain: a => b => c
-      const hit = tailExpr(toks, s, k, name, env);
+      const stop = call ? call.end : k;                 // the expression is toks[..stop)
+      const hit = call ? parse(toks, s, stop, name, env) : tailExpr(toks, s, stop, name, env);
       if (!hit || !hit.usesVar) continue;
-      const at = hit.at;
+      const at = call ? s : hit.at;
       const node = hit.node;
       if (node.x) continue;                             // just "v => ...": nothing to show
-      const target = targetAt(toks, src, k);
+      const target = call || targetAt(toks, src, k);
       if (!target) continue;
       const label = target.decl ? (followVar(toks, src, target.decl) || target.text) : target.text;
-      let expr = src.slice(toks[at].s, toks[k - 1].e).replace(/\s+/g, ' ').trim();
+      let expr = src.slice(toks[at].s, toks[stop - 1].e).replace(/\s+/g, ' ').trim();
       if (hit.used.length) expr += '  (' + hit.used.map((u) => `${u} = ${+env.get(u).v.toFixed(6)}`).join(', ') + ')';
       const key = expr + '=>' + label;
       if (seen.has(key)) continue;

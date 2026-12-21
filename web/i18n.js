@@ -61,6 +61,7 @@ const en = {
   'form.boxes': 'numbers', 'form.steps': 'steps', 'form.pads': 'on/off pads', 'form.text': 'text',
   // console
   'console': 'Console', 'console.clear': 'clear',
+  'drop.onlyCk': '[chudio] only .ck files can be opened',
   'save.failed': '[chudio] saving failed',
   'save.done': '[chudio] saved: {path}',
   // dialog
@@ -133,6 +134,7 @@ const el = {
   'ctl.arr.plus': 'προσθήκη στοιχείου (αντίγραφο του τελευταίου)', 'ctl.arr.minus': 'αφαίρεση του τελευταίου στοιχείου',
   'form.boxes': 'αριθμοί', 'form.steps': 'βήματα', 'form.pads': 'κουμπιά on/off', 'form.text': 'κείμενο',
   'console': 'Κονσόλα', 'console.clear': 'καθαρισμός',
+  'drop.onlyCk': '[chudio] ανοίγουν μόνο αρχεία .ck',
   'save.failed': '[chudio] η αποθήκευση απέτυχε',
   'save.done': '[chudio] αποθηκεύτηκε: {path}',
   'dlg.cancel': 'Άκυρο',

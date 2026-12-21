@@ -137,4 +137,33 @@ check('dur: unknown unit: skipped', m.length === 0, m.length);
 m = one('1000 * v => s.freq;\n1::ms => now;');
 check('dur: plain number has no unit', m[0] && m[0].unit === null);
 
+// the same as a method call: s.freq(expr)
+m = one('s.freq((v*1000)+100);');
+check('call: s.freq((v*1000)+100)', m.length === 1 && m[0].target === 's.freq' && near(m[0].f(0), 100) && near(m[0].f(1), 1100),
+  m[0] && m[0].target + ' ' + m[0].f(1));
+check('call: expression text', m[0] && m[0].expr === '(v*1000)+100', m[0] && m[0].expr);
+check('call: invert 600 -> 0.5', m[0] && near(M.invert(m[0], 600, 0, 1, false), 0.5));
+
+m = one('s.freq(Std.mtof(v * 127));');
+check('call: with mtof inside, once', m.length === 1 && m[0].target === 's.freq' && near(m[0].f(69 / 127), 440), m.length);
+
+m = one('Std.mtof(v * 127) => s.freq;');
+check('call: Std.mtof is not a target', m.length === 1 && m[0].target === 's.freq', m.length);
+
+m = one('if (on) s.freq(v * 500);\n0.5 * v => g.gain;\nosc[i+1].freq(v * 20);');
+check('call: after if, mixed with =>, array element', m.map((x) => x.target).join() === 's.freq,g.gain,osc[i+1].freq',
+  m.map((x) => x.target).join());
+
+m = one('s.freq(v); e.set(v * 2, 5); play(v * 3); s.freq(base + v);');
+check('call: plain v, several arguments, own function, unknown variable: skipped', m.length === 0, m.length);
+
+m = one('v * 1000 => float f;\ns.freq(f);');
+check('call: one step through a variable', m.length === 1 && m[0].target === 's.freq', m[0] && m[0].target);
+
+m = one('e.duration((v * 100)::ms);');
+check('call: duration', m[0] && m[0].unit === 'ms' && near(m[0].f(0.5), 50));
+
+m = one('s.freq(v * 2');
+check('call: unfinished code is harmless', m.length === 0, m.length);
+
 out('failures: ' + failures);

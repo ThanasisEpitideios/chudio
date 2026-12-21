@@ -364,7 +364,7 @@ std::unique_ptr<WebBrowserComponent> MainComponent::makeView (const String& page
         .withKeepPageLoadedWhenBrowserIsHidden()
         .withResourceProvider ([this] (const String& url) { return getResource (url); });
 
-    for (auto id : { "ready", "add", "replace", "remove", "removeAll", "setValue", "setElement", "setArray", "trigger", "open", "openPath",
+    for (auto id : { "ready", "add", "replace", "remove", "removeAll", "setValue", "setElement", "setArray", "trigger", "open", "openPath", "dropFiles",
                      "save", "audioSettings", "popout", "vm", "setTheme", "scriptGroups", "jsError",
                      "clipboardSet", "clipboardGet" })
     {
@@ -433,6 +433,7 @@ void MainComponent::handleEvent (const String& id, const var& p)
     else if (id == "trigger")    engine.triggerEvent (p["name"].toString().toStdString());
     else if (id == "open")       openFile();
     else if (id == "openPath")   openPath (File (p["path"].toString()));
+    else if (id == "dropFiles")  openDropped (p);
     else if (id == "save")       saveFile (p);
     else if (id == "audioSettings") showAudioSettings();
     else if (id == "popout")     togglePanelWindow (p["key"].toString(), p["name"].toString());
@@ -477,8 +478,11 @@ void MainComponent::compile (const var& p, bool replace)
     }
 
     // ChuGL: when replace concerns the only graphics script, the scene is cleared between
-    bool clearScene = chuglPaths.count (path.toStdString()) > 0 && ! otherChuglRunning (path.toStdString());
-    auto r = (replace && shred > 0) ? engine.replace (shred, code, path.toStdString(), "", clearScene)
+    // (owner: the path the shred was added with; it differs if the tab was saved under a new name since)
+    auto owner = p["owner"].toString().toStdString();
+    if (owner.empty()) owner = path.toStdString();
+    bool clearScene = (chuglPaths.count (path.toStdString()) > 0 || chuglPaths.count (owner) > 0) && ! otherChuglRunning (owner);
+    auto r = (replace && shred > 0) ? engine.replace (shred, code, path.toStdString(), "", clearScene, owner)
                                     : engine.add (code, path.toStdString());
     Array<var> ids;
     for (auto i : r.shredIds) ids.add ((int64) i);
@@ -508,6 +512,25 @@ void MainComponent::openPath (const File& f)
     broadcast ("opened", obj ({ { "name", f.getFileName() },
                                 { "path", f.getFullPathName() },
                                 { "code", f.loadFileAsString() } }));
+}
+
+void MainComponent::openDropped (const var& p)
+{
+    auto* files = p["files"].getArray();
+    if (files == nullptr) return;
+   #if JUCE_MAC
+    Array<File> found;
+    for (auto& path : macDroppedFiles())
+        if (File f (String::fromUTF8 (path.c_str())); f.hasFileExtension ("ck") && f.existsAsFile()) found.add (f);
+    if (found.size() == files->size())
+    {
+        for (auto& f : found) openPath (f);
+        return;
+    }
+   #endif
+    // without the paths (Windows): the text opens in a new tab, and Save asks where
+    for (auto& f : *files)
+        broadcast ("opened", obj ({ { "name", f["name"] }, { "path", "" }, { "code", f["code"] } }));
 }
 
 void MainComponent::saveFile (const var& p)

@@ -1,12 +1,18 @@
 // macOS helpers (Objective-C++).
 #pragma once
 
+#include <string>
+#include <vector>
+
 // App appearance: 0 = follow the system, 1 = light, 2 = dark.
 // Changes the title bars, the dialogs and the WebViews' prefers-color-scheme.
 void setMacAppearance (int mode);
 
 // Sends an edit command (e.g. "copy:") to the element that has focus (the WebView).
 // This way the menu's Cut/Copy/Paste work in the editor and in text fields.
+
+// The paths of the files in the last drag and drop (a web page does not learn them).
+std::vector<std::string> macDroppedFiles();
 
 // ChuGL: GLFW installs its own NSApp delegate when it opens the window.
 // We keep JUCE's delegate and restore it (otherwise Quit does not work properly).

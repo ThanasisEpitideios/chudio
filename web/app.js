@@ -61,7 +61,9 @@ let panelSel = '';          // selected panel tab
 let poppedKeys = [];        // scripts in a window of their own
 let panelGroup = null;      // (pop-out window) its script's group
 const OTHER = '*other*';
-const scriptKey = (t) => t.path || t.name;
+const tabPath = (t) => t.path || t.name;
+// a running script keeps its key (panel tab, pop-out window) when its file is saved under a new name
+const scriptKey = (t) => t.key || tabPath(t);
 const declaredGlobals = (code) => {
   const out = [], re = /global\s+(?:float|int|Event)\s+(\w+)/g;
   let m;
@@ -224,6 +226,7 @@ function add() {
   if (!activeTab || vmStopped()) return;
   const t = activeTab;
   t.compiling = t.model.getValue();
+  t.sentPath = tabPath(t);
   emit('add', { tab: t.id, code: t.compiling, name: t.name, path: t.path });
 }
 function replace() {
@@ -233,13 +236,14 @@ function replace() {
   // we do not wait for the shred list, which arrives late
   if (!t.shred) return add();
   t.compiling = t.model.getValue();
-  emit('replace', { tab: t.id, code: t.compiling, name: t.name, path: t.path, shred: t.shred });
+  t.sentPath = tabPath(t);
+  emit('replace', { tab: t.id, code: t.compiling, name: t.name, path: t.path, shred: t.shred, owner: t.owner });
 }
 function removeShred() {
   if (!activeTab || !activeTab.shred) return;
   const t = activeTab;
   log(`[chudio] remove shred ${t.shred} (${t.name})`, 'sys');
-  emit('remove', { shred: t.shred, path: t.path || t.name });
+  emit('remove', { shred: t.shred, path: t.owner || tabPath(t) });
   t.shred = 0;
 }
 
@@ -262,9 +266,11 @@ on('compiled', (p) => {
   if (monaco) setMarkers(t, p.ok ? '' : p.errors);
   if (p.ok && p.shreds && p.shreds.length) {
     // the script and the globals it declares: becomes a panel tab
+    t.owner = t.sentPath || tabPath(t);   // the app knows the shred by this path
+    if (!p.replace) t.key = t.owner;
     const key = scriptKey(t);
     const sc = scripts.get(key) || { key, shreds: new Set() };
-    if (p.replace && t.shred) sc.shreds.delete(t.shred);   // (replace stopped the old one)
+    if (p.replace && t.shred) sc.shreds.delete(t.shred);   // (the new shred took its place)
     for (const id of p.shreds) sc.shreds.add(id);
     sc.name = t.name;
     sc.code = t.compiling || t.model.getValue();
@@ -461,7 +467,7 @@ on('examples', (p) => {
 });
 on('opened', (p) => {
   if (panelView || !monaco) return;
-  const existing = tabs.find((t) => t.path === p.path);
+  const existing = p.path && tabs.find((t) => t.path === p.path);
   if (existing) return selectTab(existing);
   // an empty untitled tab gets replaced
   if (tabs.length === 1 && !tabs[0].path && !tabs[0].model.getValue().trim()) {
@@ -474,6 +480,22 @@ on('opened', (p) => {
   }
   renderTabs(); saveSession();
 });
+// .ck files dropped anywhere on a window open as tabs, as with Open (without this, Monaco
+// inserts the text into the current file). Capture phase: before Monaco sees the event.
+const hasFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+for (const type of ['dragenter', 'dragover', 'drop']) window.addEventListener(type, (e) => {
+  if (!hasFiles(e)) return;   // e.g. selected text dragged inside the editor
+  e.preventDefault(); e.stopPropagation();
+  e.dataTransfer.dropEffect = 'copy';
+  if (type === 'drop') dropFiles([...e.dataTransfer.files]);
+}, true);
+async function dropFiles(all) {
+  const files = all.filter((f) => /\.ck$/i.test(f.name));
+  if (files.length < all.length) log(tr('drop.onlyCk'), 'warn');
+  if (!files.length) return;
+  // a web page does not learn the files' paths: the app finds them (the text is the fallback)
+  emit('dropFiles', { files: await Promise.all(files.map(async (f) => ({ name: f.name, code: await f.text() }))) });
+}
 on('saved', (p) => {
   const t = tabs.find((x) => x.id === p.tab);
   if (!t || !p.ok) { if (!p.ok) log(tr('save.failed'), 'err'); return; }
@@ -698,18 +720,21 @@ function makeMockBackend() {
           if (mockGroups) fire('scriptGroups', mockGroups);
           fire('examples', { list: [{ name: 'filter-sweep.ck', path: '' }, { name: 'fm-bells.ck', path: '' }] });
         } else if (id === 'add' || id === 'replace') {
-          if (id === 'replace') { const i = shreds.findIndex((s) => s.id === p.shred); if (i >= 0) shreds.splice(i, 1); }
-          const sid = ++shredId;
+          const old = id === 'replace' ? shreds.findIndex((s) => s.id === p.shred) : -1;
+          if (old >= 0) shreds.splice(old, 1);
+          const sid = old >= 0 ? p.shred : ++shredId;
           shreds.push({ id: sid, name: p.name, t: Date.now() });
           let m; reG.lastIndex = 0;
           while ((m = reG.exec(p.code)))
             globals.set(m[2], m[3] ? { name: m[2], type: m[1] + '[]', value: new Array(+m[3]).fill(0), size: +m[3] }
                                    : { name: m[2], type: m[1], value: +(m[4] || 0) });
-          fire('compiled', { tab: p.tab, ok: true, shreds: [sid], errors: '' });
+          fire('compiled', { tab: p.tab, ok: true, replace: old >= 0, shreds: [sid], errors: '' });
           status();
         } else if (id === 'remove' || id === 'removeAll') {
           for (let i = shreds.length - 1; i >= 0; i--) if (id === 'removeAll' || shreds[i].id === p.shred) shreds.splice(i, 1);
           status();
+        } else if (id === 'dropFiles') {
+          for (const f of p.files) fire('opened', { name: f.name, path: '', code: f.code });
         } else if (id === 'setValue') {
           const g = globals.get(p.name); if (g) g.value = p.value;
         } else if (id === 'setArray') {

@@ -56,7 +56,7 @@ Change it in ⚙ or in the comment: `// knob 0..1 smooth 50` (`smooth 0`: at onc
 Read the control often in the code (e.g. `1::ms => now`) to hear the glide smoothly.
 
 - **Scaling in the code (WebChucK style)**: in WebChucK a slider is always 0..1 and the code
-  scales it, e.g. `(v * 900) + 100 => s.freq;`. Chudio reads such expressions and shows the
+  scales it, e.g. `(v * 900) + 100 => s.freq;` or `s.freq((v * 900) + 100);`. Chudio reads such expressions and shows the
   result and its target (`v → freq  550`), while the control still sends 0..1 to `v`, so the code
   behaves the same everywhere. Numbers, `+ - * / %` and `Std.mtof`, `Std.dbtorms`, `Math.pow`
   and similar functions are understood, and so are variables with one constant value
@@ -216,9 +216,9 @@ assets/             the app icon (logo.png) and the README logo
 
 - The VM's sample rate is set when it starts. If the device changes, stop/start the VM.
 - `confirm()`/`alert()` do not work in JUCE's WebView (mac): the UI has its own dialog.
-- Replace is "remove + add" (new shred id), not miniAudicle's CK_MSG_REPLACE. It stops the tab's shred
-  (and what it sporked) only if it still belongs to the same file: ChucK reuses ids from 1
-  when no shred is left, so an old id may now belong to another script. In that case Replace becomes Add.
+- Replace keeps the shred id, as in miniAudicle. It replaces the tab's shred (and stops what it
+  sporked) only if it still belongs to the same script: ChucK reuses ids from 1 when no shred is left,
+  so an old id may now belong to another script. In that case Replace becomes Add.
 - A `while (true)` that never advances time (no `=> now`, or `0::samp => now`) freezes the VM, as in
   miniAudicle and WebChucK; stopping the VM then freezes Chudio too.
 - Not there yet: spectrum (FFT), MIDI/HID settings, VST plugins, controls for `global string` and associative arrays.

@@ -5,11 +5,30 @@ What changed in each version of Chudio. The version number is in `CMakeLists.txt
 
 ## Unreleased
 
+### Files
+- **Drag and drop**: `.ck` files dropped on the window open as tabs, as with Open (their text used to
+  be inserted into the current file). On Windows Save then asks where, as the path is not known.
+
+### Editor
+- The `for` snippet has a number as its limit (it was an undeclared `n`), and a loop inside another
+  takes the next free counter: `i`, then `j`, `k`...
+- Autocomplete suggests the variables, functions and classes the file declares, with their type.
+- No suggestions while you name a new variable (`int s`): Tab or Enter used to replace the name.
+
+### Shreds
+- **Replace keeps the shred id**, as in miniAudicle (it used to start a new shred with the next id).
+- Replace and Remove work after a running, unsaved tab is saved under a name (Replace used to add a
+  second shred); its controls stay in the same panel tab or pop-out window.
+
 ### Controls panel
+- On/off pads in a group with steps take the same columns, so each pad lines up with its step.
+- The playhead has a color of its own, and every 4th step is no longer lighter (it was easy to take for
+  the playhead, and wrong in 3/4 or with 5 or 7 steps).
 - **WebChucK-style scaling**: for `(v * 900) + 100 => s.freq;` a control shows `v → freq` and the
   result (100..1000) but still sends 0..1 to `v`. In the `number` form you type the result.
   Linear expressions, a few `Std`/`Math` functions (`mtof`, `dbtorms`, `pow`, ...) and variables
-  with one constant value (`1000 => float r; v + r => ...`) are read; other globals in the
+  with one constant value (`1000 => float r; v + r => ...`) are read, and the same written as a
+  call, `s.freq((v * 900) + 100)`; other globals in the
   expression (`v * r * p`) are read live, so the result follows them; durations too
   (`(1 + p * 100)::samp => now` shows `51 samp`);
   ⚙ lists them and can switch the display back to the raw value (`web/mapping.js`,

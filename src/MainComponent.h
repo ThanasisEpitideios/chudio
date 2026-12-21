@@ -53,6 +53,7 @@ private:
     void compile (const juce::var& p, bool replace);
     void openFile();
     void openPath (const juce::File& f);
+    void openDropped (const juce::var& p);   // files dropped on a window
     void saveFile (const juce::var& p);
     void showAudioSettings();
     void showChuginFolders();
