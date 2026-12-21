@@ -11,6 +11,7 @@
 A modern environment for [ChucK](https://chuck.stanford.edu), as a desktop app for macOS and Windows.
 An independent project, not affiliated with the ChucK team.
 *Chudio* = ChucK + studio + audio.
+Free and open source, under the [AGPLv3](#license).
 
 **[Watch the demo](https://youtu.be/iqfWStRDOgM)** (7 minutes):
 
@@ -226,6 +227,25 @@ assets/             the app icon (logo.png) and the README logo
 - A `while (true)` that never advances time (no `=> now`, or `0::samp => now`) freezes the VM, as in
   miniAudicle and WebChucK; stopping the VM then freezes Chudio too.
 - Not there yet: spectrum (FFT), MIDI/HID settings, VST plugins, controls for `global string` and associative arrays.
+
+## License
+
+Copyright (C) 2026 Thanasis Epitideios
+
+Chudio is free software under the [GNU Affero General Public License, version 3](LICENSE) (AGPLv3), without
+any warranty. You may use, change and share it; if you share it, changed or not, share its source code under
+the same license. Your own ChucK scripts and the music you make with Chudio are yours.
+
+It is built on other open source projects, which keep their own licenses:
+
+| Project | Used for | License |
+|---|---|---|
+| [ChucK](https://github.com/ccrma/chuck) 1.5.5.9 | the language and its VM | MIT or GPL-2.0-or-later |
+| [JUCE](https://github.com/juce-framework/JUCE) 9.0.6 | audio, windows | AGPLv3 (or commercial) |
+| [Monaco](https://github.com/microsoft/monaco-editor) 0.52.2 | the editor | MIT |
+| [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2) | the UI on Windows | BSD-3-Clause |
+
+The libraries inside them are listed in [THIRD-PARTY.md](THIRD-PARTY.md).
 
 ## Credits
 
