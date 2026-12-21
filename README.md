@@ -6,7 +6,7 @@
 > but expect bugs and changes. On Windows it builds, passes the engine tests and opens
 > (Windows 11 x64); audio devices, ChuGL and pop-out windows there are still being checked.
 > Bug reports and ideas are welcome in [Issues](https://github.com/ThanasisEpitideios/chudio/issues).
-> Current version: 0.3.0, see the [changelog](CHANGELOG.md).
+> Current version: 0.4.0, see the [changelog](CHANGELOG.md).
 
 A modern environment for [ChucK](https://chuck.stanford.edu), as a desktop app for macOS and Windows.
 An independent project, not affiliated with the ChucK team.
@@ -32,6 +32,17 @@ Free and open source, under the [AGPLv3](#license).
 - **Menus** (File, Edit, Shreds, View, Help): in the system menu bar on macOS, inside the window on Windows.
 - **Language**: English (default) or Greek, from View ▸ Language. Switches at once, no restart.
 - **ChuGL** graphics in their own window.
+
+## Download (macOS)
+
+1. Get `Chudio-<version>-mac.zip` from [Releases](https://github.com/ThanasisEpitideios/chudio/releases/latest),
+   open it and move Chudio to Applications. One app for Apple Silicon and Intel, for macOS 11 or later
+   (tested on macOS 27).
+2. The first time, macOS blocks it, because the beta is not notarized by Apple. Try to open it once, then go to
+   **System Settings ▸ Privacy & Security**, press **Open Anyway** and confirm.
+
+ChucK itself is inside the app. ChuGL and other chugins come with the [ChucK installer](https://chuck.stanford.edu/release/).
+On Windows, build it from the source ([below](#windows)).
 
 ## Controls from globals (as in the WebChucK IDE)
 
@@ -177,6 +188,8 @@ scripts/build.sh      # → build/Chudio_artefacts/Release/Chudio.app
 scripts/test.sh       # engine tests without an audio device: ends with "failures: 0"
 scripts/run.sh        # opens the app (--dev: loads the project's web/ folder)
 ```
+
+`scripts/package-mac.sh` makes the zip for Releases (Apple Silicon and Intel) in `build/dist`.
 
 ### Windows
 Tested on Windows 11 x64 with Visual Studio 2022: setup, build and `test.ps1` (`failures: 0`) work, and the app opens.

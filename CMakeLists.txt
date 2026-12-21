@@ -1,20 +1,26 @@
 cmake_minimum_required(VERSION 3.22)
-project(chudio VERSION 0.3.0 LANGUAGES C CXX)
+# Oldest macOS the app opens on. Before project(), which otherwise fixes it to the SDK's version.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
+if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+  # build folders made when this was set too late have it cached empty
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
+endif()
+project(chudio VERSION 0.4.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJC OBJCXX)
 endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-if(APPLE)
-  set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
-endif()
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 if(MSVC)
   # some sources contain UTF-8 text (e.g. Greek UI strings)
   add_compile_options(/utf-8)
+else()
+  # __FILE__ relative to the project: no paths of the building computer in the app
+  add_compile_options("-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=")
 endif()
 
 # ---------------------------------------------------------------------------

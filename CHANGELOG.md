@@ -3,7 +3,12 @@
 What changed in each version of Chudio. The version number is in `CMakeLists.txt`
 (`project(chudio VERSION ...)`); each version has a git tag (`v0.2.0`).
 
-## Unreleased
+## 0.4.0 (2026-12-22)
+
+### Download for Mac
+- A ready-made app for macOS, for Apple Silicon and Intel (`scripts/package-mac.sh`).
+- The app opens on macOS 11 or later: builds used to open only on the macOS version they were made on.
+- License: AGPLv3, with the [third-party software](THIRD-PARTY.md) listed.
 
 ### Files
 - **Drag and drop**: `.ck` files dropped on the window open as tabs, as with Open (their text used to
