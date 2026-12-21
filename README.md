@@ -12,6 +12,10 @@ A modern environment for [ChucK](https://chuck.stanford.edu), as a desktop app f
 An independent project, not affiliated with the ChucK team.
 *Chudio* = ChucK + studio + audio.
 
+**[Watch the demo](https://youtu.be/iqfWStRDOgM)** (7 minutes):
+
+<a href="https://youtu.be/iqfWStRDOgM"><img src="https://img.youtube.com/vi/iqfWStRDOgM/maxresdefault.jpg" alt="Chudio demo video" width="640"></a>
+
 - **Monaco** editor (the one in VS Code), with ChucK syntax colors, autocomplete and inline error markers.
 - **Class-aware autocomplete and hover**: type `Math.`, `Std.` or `s.` (for `SinOsc s`) to list what is there;
   hover a class or a variable for its description and all its methods, hover `s.freq` for that method.
